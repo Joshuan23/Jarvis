@@ -1,0 +1,17 @@
+# One-click hosting on Render: https://render.com/deploy?repo=https://github.com/Joshuan23/Jarvis
+services:
+  - type: web
+    name: jarvis
+    runtime: docker
+    plan: starter
+    disk:
+      name: jarvis-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: JARVIS_PASSWORD
+        sync: false
+      - key: JARVIS_USER_NAME
+        sync: false

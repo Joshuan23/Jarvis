@@ -6,6 +6,7 @@
 """
 
 import argparse
+import os
 
 from dotenv import load_dotenv
 
@@ -15,8 +16,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="jarvis", description="Jarvis personal assistant")
     sub = parser.add_subparsers(dest="mode")
     web = sub.add_parser("web", help="Browser app with voice and chat (default)")
-    web.add_argument("--host", default="127.0.0.1", help="Use 0.0.0.0 to open it from your phone on the same Wi-Fi")
-    web.add_argument("--port", type=int, default=8000)
+    web.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"),
+                     help="Use 0.0.0.0 to open it from your phone on the same Wi-Fi")
+    web.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     sub.add_parser("chat", help="Text chat in the terminal")
     v = sub.add_parser("voice", help="Voice chat in the terminal")
     v.add_argument("--wake", action="store_true", help="Only respond when you say 'Jarvis'")
@@ -31,7 +33,8 @@ def main() -> None:
         voice(wake_word=args.wake)
     else:
         from .web import run
-        run(host=getattr(args, "host", "127.0.0.1"), port=getattr(args, "port", 8000))
+        run(host=getattr(args, "host", os.environ.get("HOST", "127.0.0.1")),
+            port=getattr(args, "port", int(os.environ.get("PORT", "8000"))))
 
 
 if __name__ == "__main__":

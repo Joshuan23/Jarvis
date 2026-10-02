@@ -12,6 +12,8 @@ from .brain import Jarvis
 
 STATIC = Path(__file__).parent / "static"
 PASSWORD = os.environ.get("JARVIS_PASSWORD", "")
+if os.environ.get("JARVIS_REQUIRE_PASSWORD") and not PASSWORD:
+    raise RuntimeError("JARVIS_PASSWORD must be set when Jarvis is hosted online.")
 
 app = Flask(__name__, static_folder=None)
 jarvis = Jarvis()
@@ -30,6 +32,23 @@ def require_password(fn):
 @app.get("/")
 def index():
     return send_from_directory(STATIC, "index.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return send_from_directory(STATIC, "manifest.webmanifest", mimetype="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    resp = send_from_directory(STATIC, "sw.js", mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/static/<path:name>")
+def static_file(name):
+    return send_from_directory(STATIC, name)
 
 
 @app.get("/api/config")

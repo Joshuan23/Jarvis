@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis</title>
+<meta name="theme-color" content="#05090f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <style>
   :root {
     --bg: #05090f; --panel: #0b1420; --line: #16324a; --text: #d8ecff; --muted: #7c98b3;
@@ -16,7 +24,7 @@
     color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     display: flex; flex-direction: column;
   }
-  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--line); }
   header h1 { font-size: 18px; letter-spacing: 6px; margin: 0; font-weight: 600; color: var(--accent); }
   header .status { color: var(--muted); font-size: 13px; margin-left: auto; }
   header button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
@@ -45,7 +53,7 @@
   .msg code { background: #0004; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
   .msg pre { background: #0006; padding: 10px; border-radius: 8px; overflow-x: auto; white-space: pre; }
 
-  footer { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
+  footer { border-top: 1px solid var(--line); padding: 10px 16px calc(14px + env(safe-area-inset-bottom)); }
   .bar { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
   textarea {
     flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line);
@@ -265,6 +273,8 @@ $("memBtn").onclick = async () => {
   const facts = await (await api("/api/memory")).json();
   alert(facts.length ? "What I remember about you:\n\n• " + facts.join("\n• ") : "I haven't saved anything about you yet. Tell me about yourself!");
 };
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 (async function init() {
   password = load("jarvisPassword") || "";

@@ -6,7 +6,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 - **Hands-free mode.** Jarvis starts listening again after it finishes talking, so you can keep a real conversation going.
 - **Remembers you.** It picks up on things you tell it (your name, people in your life, goals, routines) and remembers them in future conversations. Your chat history also carries over from day to day.
 - **Knows what's happening now.** It searches the web for news, weather, sports, prices, and so on.
-- **Works on your phone.** Open it from your phone's browser while you're on the same Wi-Fi.
+- **Works as a phone app.** Install it on your home screen (see [Make it a phone app](#make-it-a-phone-app)).
 
 ## Setup (about 5 minutes)
 
@@ -25,7 +25,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 | Command | What it does |
 |---|---|
 | `./start.sh` (or `start.bat`) | Web app with voice and chat at http://localhost:8000 |
-| `./start.sh web --host 0.0.0.0` | Same, but reachable from your phone at `http://<your-computer's-IP>:8000`. **Set `JARVIS_PASSWORD` in `.env` first.** |
+| `./start.sh web --host 0.0.0.0` | Same, but reachable from other devices on your Wi-Fi at `http://<your-computer's-IP>:8000` (typing only on phones; the mic needs https). **Set `JARVIS_PASSWORD` in `.env` first.** |
 | `./start.sh chat` | Text chat in the terminal |
 | `./start.sh voice` | Voice chat with your computer's mic, no browser needed (extra install below) |
 | `./start.sh voice --wake` | Same, but Jarvis only responds when you say "Jarvis ..." |
@@ -40,9 +40,39 @@ The browser app already does voice. Terminal voice mode needs a few extra packag
 
 On macOS you may need `brew install portaudio` first, and on Debian/Ubuntu `sudo apt install portaudio19-dev espeak`.
 
-### Phone voice note
+## Make it a phone app
 
-Browsers only allow the microphone on `localhost` or `https://` pages. On your phone over plain Wi-Fi (`http://192.168...`), typing and spoken replies work, but the mic may be blocked. For full phone voice, put Jarvis behind HTTPS, for example with a free [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) or [Tailscale Serve](https://tailscale.com/kb/1312/serve). Always set `JARVIS_PASSWORD` when you do this.
+Jarvis installs on your phone like a regular app, with its own icon, full screen, and no browser bar. You don't need an app store. Your phone has to reach Jarvis over **https://** (browsers only allow the microphone on secure pages), so choose one of these two setups:
+
+### Option A: run it on your computer, use it anywhere (free)
+
+Your computer runs Jarvis, and [Tailscale](https://tailscale.com) connects your phone to it privately from anywhere. Jarvis works whenever your computer is on.
+
+1. Install Tailscale on your computer and on your phone, and sign in to both with the same account.
+2. In `.env`, set a `JARVIS_PASSWORD`.
+3. Start Jarvis normally (`start.bat` or `./start.sh`).
+4. In a second terminal on the computer, run: `tailscale serve --bg 8000`
+   It prints an address like `https://your-computer.tailXXXX.ts.net`.
+5. Open that address on your phone and install it (see **Add it to your home screen** below).
+
+### Option B: host it online, always on (about $7/month plus API usage)
+
+Jarvis runs on a cloud server, so it works even when your computer is off.
+
+1. Open **https://render.com/deploy?repo=https://github.com/Joshuan23/Jarvis** and sign in. (If your repo is private, connect your GitHub account when asked.)
+2. Fill in `ANTHROPIC_API_KEY`, a strong `JARVIS_PASSWORD`, and optionally `JARVIS_USER_NAME`, then click **Apply**.
+3. When it finishes, Render gives you an address like `https://jarvis-xxxx.onrender.com`. Open it on your phone.
+
+The included `Dockerfile` works on any other host too (Railway, Fly.io, a home server). Mount a volume at `/data` so your history and memories survive restarts.
+
+### Add it to your home screen
+
+- **iPhone (Safari):** tap **Share** → **Add to Home Screen** → **Add**.
+- **Android (Chrome):** tap **⋮** → **Install app** (or **Add to Home screen**).
+
+Open Jarvis from the new icon. The first time, it asks for your password and for microphone access. After that, tap the orb and talk.
+
+> **iPhone tip:** voice input in an installed web app depends on your iOS version. If the mic doesn't respond, use the keyboard's built-in dictation 🎙️ key in the text box, which always works.
 
 ## Settings
 
@@ -60,7 +90,7 @@ Change these in `.env`:
 
 ## Privacy and cost
 
-- Your conversations and memories are stored only on your computer, in `~/.jarvis`. Each message you send goes to Anthropic's API so Claude can answer.
+- Your conversations and memories are stored only where Jarvis runs: your computer (`~/.jarvis`) or, with Option B, your own Render disk. Each message you send goes to Anthropic's API so Claude can answer.
 - The API is pay-as-you-go. Casual daily chatting usually costs a few cents a day. Web searches and `high` effort cost more. You can set a spending limit in the Anthropic Console.
 - The **Clear** button wipes chat history. To forget a memory, ask Jarvis ("forget my old address"), or edit `facts.json`.
 
