@@ -1,0 +1,38 @@
+"""Usage:
+    python -m jarvis                 # web app (voice + chat) at http://localhost:8000
+    python -m jarvis web --host 0.0.0.0 --port 8000
+    python -m jarvis chat            # text chat in the terminal
+    python -m jarvis voice [--wake]  # voice chat with your computer's mic
+"""
+
+import argparse
+
+from dotenv import load_dotenv
+
+
+def main() -> None:
+    load_dotenv()
+    parser = argparse.ArgumentParser(prog="jarvis", description="Jarvis personal assistant")
+    sub = parser.add_subparsers(dest="mode")
+    web = sub.add_parser("web", help="Browser app with voice and chat (default)")
+    web.add_argument("--host", default="127.0.0.1", help="Use 0.0.0.0 to open it from your phone on the same Wi-Fi")
+    web.add_argument("--port", type=int, default=8000)
+    sub.add_parser("chat", help="Text chat in the terminal")
+    v = sub.add_parser("voice", help="Voice chat in the terminal")
+    v.add_argument("--wake", action="store_true", help="Only respond when you say 'Jarvis'")
+    args = parser.parse_args()
+
+    # Imported after load_dotenv() so settings from .env are picked up.
+    if args.mode == "chat":
+        from .cli import chat
+        chat()
+    elif args.mode == "voice":
+        from .cli import voice
+        voice(wake_word=args.wake)
+    else:
+        from .web import run
+        run(host=getattr(args, "host", "127.0.0.1"), port=getattr(args, "port", 8000))
+
+
+if __name__ == "__main__":
+    main()

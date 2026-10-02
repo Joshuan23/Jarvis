@@ -1,0 +1,6 @@
+# Only needed for terminal voice mode (python -m jarvis voice).
+# The browser app does voice without these.
+-r requirements.txt
+SpeechRecognition>=3.10
+pyttsx3>=2.90
+PyAudio>=0.2.14
