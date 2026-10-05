@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis Charts</title>
+<meta name="theme-color" content="#05090f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #05090f; --panel: #0b1420; --line: #16324a; --text: #d8ecff; --muted: #7c98b3;
+    --accent: #3fd0ff; --accent-dim: #1a6f8f; --user: #12304a; --danger: #ff6b6b;
+    --up: #3ddc97; --down: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(ellipse at top, #0b1d2e 0%, var(--bg) 60%) fixed;
+    color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #05090fe6; backdrop-filter: blur(6px); z-index: 2; }
+  header h1 { font-size: 18px; letter-spacing: 6px; margin: 0; font-weight: 600; color: var(--accent); }
+  header h1 span { letter-spacing: 1px; color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 6px; }
+  header .status { color: var(--muted); font-size: 13px; margin-left: auto; }
+  header a, header button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; text-decoration: none; }
+  header a:hover, header button:hover { color: var(--text); border-color: var(--accent-dim); }
+
+  .wrap { max-width: 820px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+
+  .drop {
+    border: 2px dashed var(--accent-dim); border-radius: 14px; padding: 26px 16px; text-align: center; cursor: pointer;
+    color: var(--muted); transition: background .15s, border-color .15s;
+  }
+  .drop:hover, .drop.over { background: #3fd0ff0f; border-color: var(--accent); color: var(--text); }
+  .drop strong { color: var(--accent); display: block; font-size: 17px; margin-bottom: 4px; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .thumbs:empty { display: none; }
+  .thumb { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: 16 / 10; }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+  .thumb button { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: none; background: #000b; color: #fff; cursor: pointer; font-size: 15px; line-height: 1; }
+  .thumb .label { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #fffc; background: #000a; padding: 0 6px; border-radius: 4px; }
+
+  textarea, input[type=text] {
+    width: 100%; resize: vertical; background: #070e17; color: var(--text); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 12px; font: inherit;
+  }
+  textarea:focus, input[type=text]:focus { outline: none; border-color: var(--accent-dim); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row label { color: var(--muted); font-size: 14px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .btn { border: none; border-radius: 12px; padding: 11px 20px; font-size: 15px; cursor: pointer; background: var(--accent); color: #022; font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.ghost { background: none; border: 1px solid var(--line); color: var(--muted); font-weight: 400; }
+  .grow { flex: 1; }
+  .small { color: var(--muted); font-size: 13px; }
+
+  details.reasoning { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; background: #070e17; }
+  details.reasoning summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  details.reasoning .body { white-space: pre-wrap; color: var(--muted); font-size: 14px; max-height: 260px; overflow-y: auto; margin-top: 8px; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; vertical-align: -1px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .answer h2 { font-size: 17px; color: var(--accent); margin: 18px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  .answer h3 { font-size: 15px; margin: 14px 0 4px; }
+  .answer h2:first-child, .answer h3:first-child { margin-top: 0; }
+  .answer p { margin: 6px 0; }
+  .answer ul, .answer ol { margin: 6px 0; padding-left: 22px; }
+  .answer code { background: #0006; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+  .answer hr { border: none; border-top: 1px solid var(--line); margin: 14px 0; }
+  .answer a { color: var(--accent); }
+  .answer .tbl { overflow-x: auto; margin: 8px 0; }
+  .answer table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .answer th, .answer td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  .answer th { background: #0d1b2a; color: var(--accent); font-weight: 600; }
+  .answer .bull { color: var(--up); font-weight: 600; }
+  .answer .bear { color: var(--down); font-weight: 600; }
+
+  .q { background: var(--user); border-radius: 12px; padding: 8px 12px; margin: 16px 0 8px auto; max-width: 85%; width: fit-content; white-space: pre-wrap; }
+
+  .viewer { position: fixed; inset: 0; background: #000e; display: none; align-items: center; justify-content: center; z-index: 10; cursor: zoom-out; padding: 12px; }
+  .viewer.on { display: flex; }
+  .viewer img { max-width: 100%; max-height: 100%; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>J.A.R.V.I.S.<span>Charts</span></h1>
+  <span class="status" id="status"></span>
+  <a href="/">Chat</a>
+</header>
+
+<div class="wrap">
+  <section class="card" id="setup">
+    <div class="drop" id="drop" tabindex="0" role="button">
+      <strong>Add chart screenshots</strong>
+      Tap to choose, drag &amp; drop, or paste (Ctrl/⌘ + V). Up to 4, e.g. several timeframes.
+    </div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <div class="thumbs" id="thumbs" style="margin-top:12px"></div>
+    <div style="margin-top:12px">
+      <textarea id="notes" rows="2" placeholder="Optional context: ticker, timeframe, your position, what you want to know..."></textarea>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="web"> Check recent news (web search)</label>
+      <span class="grow"></span>
+      <button class="btn" id="analyze" disabled>Analyze</button>
+    </div>
+    <div class="small" id="setupMsg" style="margin-top:6px"></div>
+  </section>
+
+  <section class="card" id="result" hidden>
+    <div id="thread"></div>
+    <div class="row" style="margin-top:14px">
+      <input type="text" id="ask" class="grow" placeholder="Ask a follow-up about this chart..." autocomplete="off">
+      <button class="btn" id="askBtn">Ask</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost" id="newBtn">New analysis</button>
+      <button class="btn ghost" id="copyBtn">Copy analysis</button>
+    </div>
+  </section>
+
+  <p class="small" style="text-align:center">AI chart reading can be wrong. Double-check key levels on the live chart. Educational use, not financial advice.</p>
+</div>
+
+<div class="viewer" id="viewer"><img id="viewerImg" alt=""></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MAX_IMAGES = 4, MAX_SIDE = 2400, TARGET_BYTES = 3.6 * 1024 * 1024;
+let images = [];        // {type, data (base64), url}
+let followups = [];     // [{role, content}] after the first analysis
+let busy = false;
+let password = "";
+
+function store(key, val) { try { localStorage.setItem(key, val); } catch {} }
+function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
+
+// ---------- images ----------
+function blobToBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(",")[1]);
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+function loadImage(file) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error("Couldn't read that image."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function canvasBlob(canvas, type, q) { return new Promise((res) => canvas.toBlob(res, type, q)); }
+
+// Keeps screenshots sharp (PNG) but shrinks very large ones so they fit Claude's limits.
+async function prepare(file) {
+  const ok = ["image/png", "image/jpeg", "image/webp"].includes(file.type);
+  const img = await loadImage(file);
+  const side = Math.max(img.naturalWidth, img.naturalHeight);
+  if (ok && side <= MAX_SIDE && file.size <= TARGET_BYTES) {
+    return { type: file.type, data: await blobToBase64(file), url: img.src };
+  }
+  const scale = Math.min(1, MAX_SIDE / side);
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * scale);
+  c.height = Math.round(img.naturalHeight * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  let blob = await canvasBlob(c, "image/png");
+  if (blob.size > TARGET_BYTES) blob = await canvasBlob(c, "image/jpeg", 0.92);
+  if (blob.size > TARGET_BYTES) blob = await canvasBlob(c, "image/jpeg", 0.8);
+  return { type: blob.type, data: await blobToBase64(blob), url: URL.createObjectURL(blob) };
+}
+
+async function addFiles(files) {
+  const list = [...files].filter((f) => f.type.startsWith("image/"));
+  if (!list.length) return;
+  $("setupMsg").textContent = "";
+  for (const f of list) {
+    if (images.length >= MAX_IMAGES) { $("setupMsg").textContent = `Up to ${MAX_IMAGES} screenshots per analysis.`; break; }
+    try { images.push(await prepare(f)); }
+    catch (e) { $("setupMsg").textContent = e.message; }
+  }
+  renderThumbs();
+}
+
+function renderThumbs() {
+  const box = $("thumbs");
+  box.innerHTML = "";
+  images.forEach((im, i) => {
+    const d = document.createElement("div");
+    d.className = "thumb";
+    d.innerHTML = `<img alt="Chart ${i + 1}"><span class="label">Chart ${i + 1}</span><button title="Remove">×</button>`;
+    d.querySelector("img").src = im.url;
+    d.querySelector("img").onclick = () => openViewer(im.url);
+    d.querySelector("button").onclick = (e) => { e.stopPropagation(); images.splice(i, 1); renderThumbs(); };
+    box.appendChild(d);
+  });
+  $("analyze").disabled = busy || !images.length;
+}
+
+function openViewer(url) { $("viewerImg").src = url; $("viewer").classList.add("on"); }
+$("viewer").onclick = () => $("viewer").classList.remove("on");
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+document.addEventListener("paste", (e) => {
+  if ($("setup").hidden) return;
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+
+// ---------- markdown ----------
+function escapeHtml(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function inline(s) {
+  return s
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\b(Bullish|Bearish)\b/g, (m) => `<span class="${m === "Bullish" ? "bull" : "bear"}">${m}</span>`);
+}
+function renderMarkdown(md) {
+  const lines = escapeHtml(md).split("\n");
+  let html = "", list = null, para = [];
+  const flushPara = () => { if (para.length) { html += `<p>${inline(para.join("<br>"))}</p>`; para = []; } };
+  const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], t = line.trim();
+    const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+    if (t.startsWith("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      flushPara(); closeList();
+      let tbl = `<div class="tbl"><table><thead><tr>${cells(t).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`;
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith("|")) { tbl += `<tr>${cells(lines[i]).map((c) => `<td>${c}</td>`).join("")}</tr>`; i++; }
+      i--;
+      html += tbl + "</tbody></table></div>";
+      continue;
+    }
+    let m;
+    if ((m = t.match(/^(#{1,4})\s+(.*)$/))) { flushPara(); closeList(); const lvl = m[1].length <= 2 ? 2 : 3; html += `<h${lvl}>${inline(m[2])}</h${lvl}>`; continue; }
+    if (/^(-{3,}|\*{3,})$/.test(t)) { flushPara(); closeList(); html += "<hr>"; continue; }
+    if ((m = t.match(/^[-*•]\s+(.*)$/)) || (m = t.match(/^\d+[.)]\s+(.*)$/))) {
+      flushPara();
+      const kind = /^\d/.test(t) ? "ol" : "ul";
+      if (list !== kind) { closeList(); html += `<${kind}>`; list = kind; }
+      html += `<li>${inline(m[1])}</li>`;
+      continue;
+    }
+    if (!t) { flushPara(); closeList(); continue; }
+    closeList();
+    para.push(t);
+  }
+  flushPara(); closeList();
+  return html;
+}
+
+// ---------- API ----------
+async function api(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Password": password }, body: JSON.stringify(body) });
+  if (res.status === 401) {
+    password = prompt("Jarvis password:") || "";
+    store("jarvisPassword", password);
+    return api(path, body);
+  }
+  if (res.status === 413) throw new Error("Those screenshots are too large. Try fewer or smaller images.");
+  if (!res.ok) throw new Error(`Server error (${res.status}).`);
+  return res;
+}
+
+function newResponseBlock() {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<details class="reasoning"><summary><span class="spinner"></span>Reading the chart...</summary><div class="body"></div></details><div class="answer"></div>`;
+  $("thread").appendChild(wrap);
+  return { details: wrap.querySelector("details"), summary: wrap.querySelector("summary"), reasoning: wrap.querySelector(".body"), answer: wrap.querySelector(".answer") };
+}
+
+async function run(followupQuestion) {
+  if (busy) return;
+  busy = true;
+  setBusyUi(true);
+  if (followupQuestion) {
+    followups.push({ role: "user", content: followupQuestion });
+    const q = document.createElement("div");
+    q.className = "q"; q.textContent = followupQuestion;
+    $("thread").appendChild(q);
+  }
+  const ui = newResponseBlock();
+  ui.answer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  let thinking = "", text = "", failed = false;
+  try {
+    const res = await api("/api/charts/analyze", {
+      images: images.map(({ type, data }) => ({ type, data })),
+      notes: $("notes").value,
+      followups,
+      web: $("web").checked,
+    });
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, idx).replace(/^data: /, "");
+        buf = buf.slice(idx + 2);
+        if (line === "[DONE]") continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "thinking") { thinking += ev.text; ui.reasoning.textContent = thinking; ui.reasoning.scrollTop = ui.reasoning.scrollHeight; }
+        else if (ev.type === "status") { ui.summary.innerHTML = `<span class="spinner"></span>${escapeHtml(ev.text)}`; }
+        else { text += ev.text; ui.answer.innerHTML = renderMarkdown(text); ui.summary.innerHTML = '<span class="spinner"></span>Writing analysis...'; }
+      }
+    }
+  } catch (e) {
+    failed = true;
+    text = text || (e.message || "Lost the connection. Is the Jarvis server still running?");
+    ui.answer.innerHTML = renderMarkdown(text);
+  }
+  ui.summary.textContent = thinking ? "Show reasoning" : "No reasoning shown";
+  if (!thinking) ui.details.hidden = true;
+  if (text && !failed) followups.push({ role: "assistant", content: text });
+  else if (followupQuestion) followups.pop();
+  busy = false;
+  setBusyUi(false);
+}
+
+function setBusyUi(on) {
+  $("status").textContent = on ? "Analyzing..." : "";
+  $("analyze").disabled = on || !images.length;
+  $("askBtn").disabled = on;
+  $("ask").disabled = on;
+}
+
+$("analyze").onclick = () => {
+  if (!images.length) return;
+  followups = [];
+  $("thread").innerHTML = "";
+  $("setup").hidden = true;
+  $("result").hidden = false;
+  // Show the charts above the analysis for reference.
+  const strip = document.createElement("div");
+  strip.className = "thumbs"; strip.style.marginBottom = "14px";
+  images.forEach((im, i) => {
+    const d = document.createElement("div");
+    d.className = "thumb";
+    d.innerHTML = `<img alt="Chart ${i + 1}"><span class="label">Chart ${i + 1}</span>`;
+    d.querySelector("img").src = im.url;
+    d.querySelector("img").onclick = () => openViewer(im.url);
+    strip.appendChild(d);
+  });
+  $("thread").appendChild(strip);
+  run();
+};
+const ask = () => { const q = $("ask").value.trim(); if (q && !busy) { $("ask").value = ""; run(q); } };
+$("askBtn").onclick = ask;
+$("ask").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } };
+$("newBtn").onclick = () => {
+  if (busy) return;
+  images = []; followups = [];
+  $("notes").value = "";
+  renderThumbs();
+  $("result").hidden = true;
+  $("setup").hidden = false;
+  window.scrollTo({ top: 0 });
+};
+$("copyBtn").onclick = async () => {
+  const first = followups.find((m) => m.role === "assistant");
+  if (!first) return;
+  try { await navigator.clipboard.writeText(first.content); $("copyBtn").textContent = "Copied"; }
+  catch { $("copyBtn").textContent = "Copy failed"; }
+  setTimeout(() => ($("copyBtn").textContent = "Copy analysis"), 1500);
+};
+
+password = load("jarvisPassword") || "";
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+</script>
+</body>
+</html>

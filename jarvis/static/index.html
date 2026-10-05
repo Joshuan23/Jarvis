@@ -28,6 +28,8 @@
   header h1 { font-size: 18px; letter-spacing: 6px; margin: 0; font-weight: 600; color: var(--accent); }
   header .status { color: var(--muted); font-size: 13px; margin-left: auto; }
   header button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+  header a.navlink { border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 10px; font-size: 13px; text-decoration: none; }
+  header a.navlink:hover { color: var(--text); border-color: var(--accent-dim); }
   header button:hover { color: var(--text); border-color: var(--accent-dim); }
 
   .orb-wrap { display: flex; justify-content: center; padding: 18px 0 6px; }
@@ -71,6 +73,7 @@
 <header>
   <h1>J.A.R.V.I.S.</h1>
   <span class="status" id="status">Online</span>
+  <a href="/charts" class="navlink" title="Upload chart screenshots for analysis">Charts</a>
   <button id="memBtn" title="What Jarvis remembers about you">Memory</button>
   <button id="clearBtn" title="Clear conversation history">Clear</button>
 </header>

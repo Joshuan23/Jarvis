@@ -6,6 +6,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 - **Hands-free mode.** Jarvis starts listening again after it finishes talking, so you can keep a real conversation going.
 - **Remembers you.** It picks up on things you tell it (your name, people in your life, goals, routines) and remembers them in future conversations. Your chat history also carries over from day to day.
 - **Knows what's happening now.** It searches the web for news, weather, sports, prices, and so on.
+- **Analyzes chart screenshots.** Upload a screenshot of a trading chart (or any chart) and Jarvis reads it for you. See [Chart analysis](#chart-analysis).
 - **Works as a phone app.** Install it on your home screen (see [Make it a phone app](#make-it-a-phone-app)).
 
 ## Setup (about 5 minutes)
@@ -39,6 +40,19 @@ The browser app already does voice. Terminal voice mode needs a few extra packag
 ```
 
 On macOS you may need `brew install portaudio` first, and on Debian/Ubuntu `sudo apt install portaudio19-dev espeak`.
+
+## Chart analysis
+
+Open **http://localhost:8000/charts**, or tap **Charts** at the top of the app.
+
+1. Add up to 4 screenshots: tap to choose files, drag them in, or paste with Ctrl/⌘ + V. You can add several timeframes of the same chart.
+2. Optionally add context, such as the ticker, your timeframe, or a position you hold.
+3. Tap **Analyze**. Jarvis first writes down what it can actually read on the chart (instrument, timeframe, prices, indicator values), then covers trend, key support and resistance levels, indicators, patterns, bullish and bearish scenarios, and a bottom line with a confidence rating.
+4. Ask follow-up questions about the same chart underneath.
+
+To keep the analysis accurate, Jarvis only quotes numbers it can see on the chart, marks estimates with `~`, and tells you when something is too small or cut off to read. For the best results, use full-resolution screenshots with the price axis and indicator labels visible. Tick **Check recent news** to also have Jarvis search the web for news about the instrument.
+
+Chart analysis uses deeper thinking than chat by default (`JARVIS_CHART_EFFORT=high`), so each analysis takes a little longer and costs a few cents. AI can still misread a chart, so double-check key levels on the live chart. It's educational analysis, not financial advice.
 
 ## Make it a phone app
 
@@ -85,6 +99,7 @@ Change these in `.env`:
 | `JARVIS_PASSWORD` | empty | Password required by the web app (needed when it's reachable from other devices) |
 | `JARVIS_MODEL` | `claude-opus-5-5` | Which Claude model to use |
 | `JARVIS_EFFORT` | `low` | `low` is fastest; `medium` or `high` gives deeper answers but is slower |
+| `JARVIS_CHART_EFFORT` | `high` | Thinking depth for chart analysis: `medium` is faster and cheaper, `xhigh` or `max` is the most careful |
 | `JARVIS_HISTORY_LIMIT` | `40` | How many past messages Jarvis re-reads each turn |
 | `JARVIS_DATA_DIR` | `~/.jarvis` | Where history (`history.json`) and memories (`facts.json`) are stored |
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .brain import Jarvis
+from .charts import ChartAnalyst
 
 STATIC = Path(__file__).parent / "static"
 PASSWORD = os.environ.get("JARVIS_PASSWORD", "")
@@ -16,7 +17,9 @@ if os.environ.get("JARVIS_REQUIRE_PASSWORD") and not PASSWORD:
     raise RuntimeError("JARVIS_PASSWORD must be set when Jarvis is hosted online.")
 
 app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # room for several screenshots
 jarvis = Jarvis()
+analyst = ChartAnalyst()
 
 
 def require_password(fn):
@@ -32,6 +35,11 @@ def require_password(fn):
 @app.get("/")
 def index():
     return send_from_directory(STATIC, "index.html")
+
+
+@app.get("/charts")
+def charts_page():
+    return send_from_directory(STATIC, "charts.html")
 
 
 @app.get("/manifest.webmanifest")
@@ -91,6 +99,27 @@ def chat():
         except Exception:
             app.logger.exception("chat failed")
             yield f"data: {json.dumps({'text': 'Sorry, something went wrong on my end.'})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/charts/analyze")
+@require_password
+def analyze_chart():
+    body = request.get_json(silent=True) or {}
+    images = body.get("images")
+    followups = body.get("followups") or []
+    if not isinstance(images, list) or not isinstance(followups, list):
+        abort(400)
+
+    def events():
+        try:
+            for kind, chunk in analyst.analyze(images, str(body.get("notes", "")), followups, bool(body.get("web"))):
+                yield f"data: {json.dumps({'type': kind, 'text': chunk})}\n\n"
+        except Exception:
+            app.logger.exception("chart analysis failed")
+            yield f"data: {json.dumps({'type': 'text', 'text': 'Sorry, something went wrong analyzing that chart.'})}\n\n"
         yield "data: [DONE]\n\n"
 
     return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
