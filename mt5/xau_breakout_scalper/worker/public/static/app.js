@@ -3,7 +3,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const SETTING_KEYS = ["symbol", "risk_percent", "session_start", "session_end", "max_spread", "commission_per_lot",
+const SETTING_KEYS = ["symbol", "risk_percent", "session_start", "session_end", "max_spread_pips", "commission_per_lot",
   "daily_loss_percent", "peak_dd_percent", "breakout_bars", "atr_stop_mult", "reward_risk", "time_exit_minutes",
   "allow_longs", "allow_shorts"];
 
@@ -231,7 +231,8 @@ function renderMarket(v, st) {
   const add = (k, val) => kv.append(el("dt", {}, k), el("dd", {}, val));
   add("Instrument", st.symbol || "–");
   add("Bid / Ask", st.bid != null ? `${st.bid} / ${st.ask}` : "–");
-  add("Spread", st.spread != null ? `${st.spread} (max ${st.max_spread})${st.spread > st.max_spread ? " – too wide" : ""}` : "–");
+  add("Spread", st.spread_pips != null
+    ? `${st.spread_pips} pips (max ${st.max_spread_pips})${st.spread_pips > st.max_spread_pips ? " – too wide" : ""}` : "–");
   add("Market", st.market_open ? "Open" : "Closed");
   add("Trading hours", st.in_session ? "Open" : "Closed");
   add("Risk per trade", pct(st.risk_pct));

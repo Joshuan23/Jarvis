@@ -11,8 +11,20 @@ export const FAST_EMA = 20;
 export const SLOW_EMA = 50;
 export const ATR_PERIOD = 14;
 export const TREND_MINUTES = 5;            // InpTrendTF = M5
-export const EST_SLIPPAGE_PER_SIDE = 0.05;
-export const MAX_DEVIATION_PRICE = 0.30;
+export const EST_SLIPPAGE_PER_SIDE = 0.05;   // gold, $/oz (= 5 pips); other instruments: instrumentProfile()
+export const MAX_DEVIATION_PRICE = 0.30;     // gold, $/oz (= 30 pips)
+
+/** 10^n as the nearest double (10 ** -4 in JavaScript is 0.00009999999999999999). */
+export const pow10 = (n) => Number(`1e${n}`);
+
+/** Pip size, lot size and cost assumptions for an OANDA instrument (from its spec: type, pipLocation).
+ *  Gold keeps the EA's numbers: slippage $0.05/oz per side and a $0.30 price bound (pip = $0.01). */
+export function instrumentProfile(spec = {}) {
+  const pip = pow10(Number.isFinite(+spec.pipLocation) ? +spec.pipLocation : -2);
+  if (spec.type === "CURRENCY") return { pip, lot: 100_000, slipPips: 0.2, devPips: 2 };
+  if (spec.type === "METAL") return { pip, lot: 100, slipPips: 5, devPips: 30 };
+  return { pip, lot: 1, slipPips: 1, devPips: 10 };
+}
 export const MIN = 60_000;
 
 // ------------------------------------------------------------------ clock
@@ -162,7 +174,7 @@ export function calcUnits({ entry, sl, equity, freeMargin, riskPct, valuePerPric
   if (v < vmin - 1e-12) {
     return { units: 0, skip: "min_size", perUnit,
       why: `minimum size ${vmin} units would risk ${(vmin * perUnit).toFixed(2)} ${currency} > budget ` +
-        `${budget.toFixed(2)} ${currency} (risk per unit ${perUnit.toFixed(2)} incl. costs)` };
+        `${budget.toFixed(2)} ${currency} (risk per unit ${perUnit < 0.01 ? perUnit.toPrecision(3) : perUnit.toFixed(2)} incl. costs)` };
   }
   if (marginPerUnit && marginPerUnit > 0) {
     const free = freeMargin * 0.9;

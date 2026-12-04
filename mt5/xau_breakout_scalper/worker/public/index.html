@@ -13,15 +13,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=2">
+  <script src="/static/app.js?v=2" defer></script>
 </head>
 <body>
   <!-- ============================================================ login -->
   <main id="login-view" class="login" hidden>
     <img src="/static/icon-192.png" alt="" class="login-logo" width="72" height="72">
     <h1>XauBot</h1>
-    <p class="muted">Gold bot control panel · OANDA</p>
+    <p class="muted">Breakout bot control panel · OANDA</p>
     <form id="login-form" class="stack" autocomplete="on">
       <label for="login-password">Panel password</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" required>
@@ -133,10 +133,10 @@
             <div><label for="s-peak_dd_percent">Max drawdown (%)</label><input id="s-peak_dd_percent" type="number" step="0.5" min="0.5" max="50" inputmode="decimal"></div>
             <div><label for="s-session_start">Trade from (bot clock)</label><input id="s-session_start" type="time"></div>
             <div><label for="s-session_end">Trade until (bot clock)</label><input id="s-session_end" type="time"></div>
-            <div><label for="s-max_spread">Max spread ($/oz)</label><input id="s-max_spread" type="number" step="0.01" min="0.01" max="5" inputmode="decimal"></div>
-            <div><label for="s-commission_per_lot">Commission per 100 oz, round turn</label><input id="s-commission_per_lot" type="number" step="0.1" min="0" max="100" inputmode="decimal"></div>
+            <div><label for="s-max_spread_pips">Max spread (pips)</label><input id="s-max_spread_pips" type="number" step="0.1" min="0.1" max="500" inputmode="decimal"></div>
+            <div><label for="s-commission_per_lot">Commission per lot, round turn</label><input id="s-commission_per_lot" type="number" step="0.1" min="0" max="100" inputmode="decimal"></div>
           </div>
-          <p class="muted small">Bot clock = New York time + 7 hours, the clock most MT5 gold brokers use. 09:00–21:00 on it is 02:00–14:00 in New York.</p>
+          <p class="muted small">Instrument as OANDA writes it: EUR_USD, GBP_USD, USD_JPY… (gold: XAU_USD with max spread 35, not offered to US residents). A lot is 100,000 units of a currency pair, or 100 oz of gold. Bot clock = New York time + 7 hours, the clock most MT5 brokers use. 09:00–21:00 on it is 02:00–14:00 in New York.</p>
         </fieldset>
 
         <details class="sub">

@@ -21,12 +21,12 @@ export const TIME_EXIT_EARLY_MS = 25_000;          // minute timer: close if the
 
 // Panel setting -> [kind, default, min, max]. Ranges are enforced here, server-side.
 export const SETTINGS = {
-  symbol: ["symbol", "XAU_USD"],
+  symbol: ["symbol", "EUR_USD"],
   risk_percent: ["float", 0.25, 0.01, 2.0],
   session_start: ["time", "09:00"],
   session_end: ["time", "21:00"],
-  max_spread: ["float", 0.35, 0.01, 5.0],
-  commission_per_lot: ["float", 0.0, 0.0, 100.0],       // per 100 units (1 lot of gold = 100 oz), round turn
+  max_spread_pips: ["float", 2.0, 0.1, 500.0],         // gold: 35 pips = $0.35/oz, the EA's default
+  commission_per_lot: ["float", 0.0, 0.0, 100.0],       // round turn, per lot: 100,000 units (currencies), 100 oz (gold)
   daily_loss_percent: ["float", 1.0, 0.1, 10.0],
   peak_dd_percent: ["float", 6.0, 0.5, 50.0],
   breakout_bars: ["int", 10, 1, 100],
@@ -50,7 +50,7 @@ export function validateSettings(raw = {}) {
     if (kind === "bool") { out[key] = !!v; continue; }
     if (kind === "symbol") {
       v = String(v).trim().toUpperCase();
-      if (!/^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$/.test(v)) throw new InputError("Instrument must look like XAU_USD");
+      if (!/^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$/.test(v)) throw new InputError("Instrument must look like EUR_USD");
     } else if (kind === "time") {
       v = String(v).trim();
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new InputError(`${label(key)} must look like 09:00`);
@@ -64,6 +64,15 @@ export function validateSettings(raw = {}) {
   }
   if (!out.allow_longs && !out.allow_shorts) throw new InputError("Allow buys, sells, or both");
   return out;
+}
+
+/** Settings saved before max_spread ($) became max_spread_pips: convert (gold: $0.01 = 1 pip). */
+export function migrateSettings(s) {
+  if (!s || s.max_spread_pips != null) return s;
+  const out = { ...s };
+  if (out.max_spread != null) out.max_spread_pips = /^XA[UG]_/.test(out.symbol || "") ? out.max_spread * 100 : DEFAULTS.max_spread_pips;
+  delete out.max_spread;
+  return validateSettings(out);
 }
 
 export const zeroCounters = () => ({ signals: 0, entries: 0, skip_spread: 0, skip_min_size: 0, skip_margin: 0,
@@ -329,30 +338,33 @@ export class Engine {
     const s = this.s, side = dir > 0 ? "BUY" : "SELL";
     const [bid, ask] = this.bidAsk();
     if (!(bid > 0 && ask > 0)) return;
+    const spec = this.mem.spec;
+    const prof = S.instrumentProfile(spec);
+    const pips = (x) => `${(x / prof.pip).toFixed(1)} pips`;
     const spread = ask - bid;
-    if (spread > s.max_spread + 1e-9) {
+    if (spread / prof.pip > s.max_spread_pips + 1e-9) {
       this.st.counters.skip_spread++;
-      this.note(`Skip ${side} signal: spread ${spread.toFixed(2)} > max ${s.max_spread.toFixed(2)}`);
+      this.note(`Skip ${side} signal: spread ${pips(spread)} > max ${s.max_spread_pips.toFixed(1)}`);
       return;
     }
     if (!(atr > 0)) return;
-    const spec = this.mem.spec;
     const digits = +spec.displayPrecision;
-    const tick = 10 ** -digits;
+    const tick = S.pow10(-digits);
     const dist = s.atr_stop_mult * atr;
     if (dist < spread + tick) {
       this.st.counters.skip_stops++;
-      this.note(`Skip ${side} signal: stop distance ${dist.toFixed(2)} is inside the spread`);
+      this.note(`Skip ${side} signal: stop distance ${pips(dist)} is inside the spread`);
       return;
     }
     const entry = dir > 0 ? ask : bid;
     const [sl, tp] = S.stopsFor(dir, entry, dist, s.reward_risk, tick, digits);
     const unitDigits = +spec.tradeUnitsPrecision || 0;
-    const vstep = 10 ** -unitDigits;
+    const vstep = S.pow10(-unitDigits);
     const sm = this.mem.summary;
     const size = S.calcUnits({
       entry, sl, equity: this.equity(), freeMargin: +sm.marginAvailable, riskPct: s.risk_percent,
-      valuePerPriceUnit: this.conversion("accountLoss"), commissionPerUnitRT: s.commission_per_lot / 100,
+      valuePerPriceUnit: this.conversion("accountLoss"), commissionPerUnitRT: s.commission_per_lot / prof.lot,
+      estSlippage: prof.slipPips * prof.pip,
       vmin: +spec.minimumTradeSize || vstep, vmax: +spec.maximumOrderUnits || 1e9, vstep, currency: sm.currency,
       marginPerUnit: entry * (+spec.marginRate || 0) * (this.conversion("positionValue") || this.conversion("accountLoss")),
     });
@@ -362,18 +374,19 @@ export class Engine {
       this.note(`Skip ${side} signal: ${size.why}`);
       return;
     }
-    const bound = dir > 0 ? entry + S.MAX_DEVIATION_PRICE : entry - S.MAX_DEVIATION_PRICE;
+    const dev = prof.devPips * prof.pip;
+    const bound = dir > 0 ? entry + dev : entry - dev;
     let opened;
     try {
       opened = await this.api.marketOrder({
         instrument: this.sym, units: (dir * size.units).toFixed(unitDigits), sl: sl.toFixed(digits),
         tp: tp.toFixed(digits), priceBound: bound.toFixed(digits), tag: TAG,
-        comment: `XBS ${dir > 0 ? "L" : "S"} ${atr.toFixed(2)}`,
+        comment: `XBS ${dir > 0 ? "L" : "S"} ${atr.toFixed(digits)}`,
       });
     } catch (e) {
       this.st.counters.order_failures++;
       this.note(`Order failed: ${errText(e)} (units ${size.units}, SL ${sl.toFixed(digits)}, TP ${tp.toFixed(digits)}, ` +
-        `spread ${spread.toFixed(2)})`);
+        `spread ${pips(spread)})`);
       return;
     }
     this.st.counters.entries++;
@@ -466,7 +479,8 @@ export class Engine {
       balance: round(sm.balance), equity: round(sm.NAV), margin: round(sm.marginUsed),
       free_margin: round(sm.marginAvailable), symbol: s.symbol,
       bid: bid ? round(bid, digits) : null, ask: ask ? round(ask, digits) : null,
-      spread: bid && ask ? round(ask - bid, digits) : null, max_spread: s.max_spread,
+      spread: bid && ask ? round(ask - bid, digits) : null, max_spread_pips: s.max_spread_pips,
+      spread_pips: bid && ask && m.spec ? round((ask - bid) / S.instrumentProfile(m.spec).pip, 1) : null,
       market_open: !!(m.price && m.price.tradeable), in_session: S.inSession(srv, s.session_start, s.session_end),
       halted_dd: !!r.halted_dd, daily_paused: !!r.daily_paused, remote_paused: !!r.remote_paused,
       day_start_equity: round(r.day_start_equity), peak_equity: round(r.peak_equity),

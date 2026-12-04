@@ -5,7 +5,7 @@
 // "login_fails". Everything trading-related runs under one lock, so the minute timer, the
 // exit timer and panel commands never act on the account at the same time.
 
-import { Engine, InputError, newState, push, validateSettings, zeroCounters, DEFAULTS, LIVE_PHRASE, COMMANDS,
+import { Engine, InputError, newState, push, validateSettings, migrateSettings, zeroCounters, DEFAULTS, LIVE_PHRASE, COMMANDS,
   VERSION } from "./engine.js";
 import { Oanda, PRACTICE_URL, LIVE_URL } from "./oanda.js";
 import * as A from "./auth.js";
@@ -40,6 +40,7 @@ export class BotCore {
     if (this.st) return;
     const st = (await this.storage.get("state")) || newState();
     this.st = { ...newState(), ...st };
+    try { this.st.settings = migrateSettings(this.st.settings); } catch { this.st.settings = null; this.st.running = false; }
     this.saved = JSON.stringify(this.st);
     this.tokenBlob = (await this.storage.get("token")) || null;
     this.fails = (await this.storage.get("login_fails")) || [];
@@ -294,8 +295,10 @@ export class BotCore {
       spec = null;
     }
     if (!spec) {
-      throw new InputError(`Account ${accountId} can't trade ${settings.symbol}. OANDA doesn't offer gold in some ` +
-        "countries (for example to US residents). See Problems in the setup guide.");
+      throw new InputError(/^XA[UG]_/.test(settings.symbol)
+        ? `Account ${accountId} can't trade ${settings.symbol}. OANDA doesn't offer gold and silver in some countries ` +
+          "(for example to US residents). Use a currency pair such as EUR_USD instead (see the setup guide)."
+        : `Account ${accountId} can't trade ${settings.symbol}. Check the instrument name: OANDA writes them like EUR_USD.`);
     }
 
     await this.locked(async () => {

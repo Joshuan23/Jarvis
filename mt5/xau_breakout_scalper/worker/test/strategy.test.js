@@ -98,6 +98,14 @@ test("unit sizing rounds down and includes costs", () => {
   assert.equal(S.calcUnits({ ...base, vmin: 0.1, vstep: 0.1 }).units, 11.5);             // decimal units
 });
 
+test("instrument profile: pip size, lot size and costs per instrument type", () => {
+  assert.deepEqual(S.instrumentProfile({ type: "CURRENCY", pipLocation: -4 }), { pip: 1e-4, lot: 100000, slipPips: 0.2, devPips: 2 });
+  assert.equal(S.instrumentProfile({ type: "CURRENCY", pipLocation: -2 }).pip, 0.01);              // USD_JPY
+  const g = S.instrumentProfile({ type: "METAL", pipLocation: -2 });                                // gold keeps the EA's $
+  assert.ok(near(g.slipPips * g.pip, S.EST_SLIPPAGE_PER_SIDE) && near(g.devPips * g.pip, S.MAX_DEVIATION_PRICE));
+  assert.equal(g.lot, 100);
+});
+
 test("step digits", () => {
   assert.equal(S.stepDigits(0.01), 2);
   assert.equal(S.stepDigits(0.1), 1);

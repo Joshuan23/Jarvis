@@ -80,7 +80,7 @@ try {
   csrf = r.data.csrf;
   step("login (wrong password refused, right one accepted)");
 
-  r = await call("POST", "/api/connect", { token: TOKEN, mode: "demo", settings: { session_start: "00:00", session_end: "00:00" } });
+  r = await call("POST", "/api/connect", { token: TOKEN, mode: "demo", settings: { symbol: "XAU_USD", max_spread_pips: 35, session_start: "00:00", session_end: "00:00" } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await call("GET", "/api/state");
   assert.equal(r.data.running, true);
@@ -111,7 +111,7 @@ try {
 
   // The exit timer (a Durable Object alarm) must close the trade by itself: use a 1-minute time exit.
   r = await call("POST", "/api/connect", { token: "", mode: "demo",
-    settings: { session_start: "00:00", session_end: "00:00", time_exit_minutes: 1 } });
+    settings: { symbol: "XAU_USD", max_spread_pips: 35, session_start: "00:00", session_end: "00:00", time_exit_minutes: 1 } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   await new Promise((res) => setTimeout(res, MIN - (Date.now() % MIN) + 1500));
   await fetch(`${BASE}/__scheduled?cron=*+*+*+*+*`, { signal: AbortSignal.timeout(30_000) });

@@ -10,9 +10,20 @@ const fix = (v, d) => Number(v).toFixed(d);
 export const ACCOUNT = "101-004-1234567-001";
 export const TOKEN = "0123456789abcdef0123456789abcdef-fedcba9876543210fedcba9876543210";
 
+// Instrument specs as OANDA's v20 Instrument definition gives them (values typical of a practice account).
+export const SPECS = {
+  XAU_USD: { name: "XAU_USD", type: "METAL", displayName: "Gold", pipLocation: -2, displayPrecision: 3,
+    tradeUnitsPrecision: 0, minimumTradeSize: "1", maximumOrderUnits: "500000", marginRate: "0.05" },
+  EUR_USD: { name: "EUR_USD", type: "CURRENCY", displayName: "EUR/USD", pipLocation: -4, displayPrecision: 5,
+    tradeUnitsPrecision: 0, minimumTradeSize: "1", maximumOrderUnits: "100000000", marginRate: "0.02" },
+  USD_JPY: { name: "USD_JPY", type: "CURRENCY", displayName: "USD/JPY", pipLocation: -2, displayPrecision: 3,
+    tradeUnitsPrecision: 0, minimumTradeSize: "1", maximumOrderUnits: "100000000", marginRate: "0.02" },
+};
+
 export class FakeOanda {
   constructor({ now = () => Date.now(), accounts = [ACCOUNT], token = TOKEN, liveToken = null, currency = "USD",
-    balance = 100_000, instruments = ["XAU_USD"], bid = 2650.0, ask = 2650.25 } = {}) {
+    balance = 100_000, symbol = "XAU_USD", instruments = [symbol], bid = 2650.0, ask = 2650.25,
+    conversions = { USD: 1 } } = {}) {
     this.now = now;
     this.accounts = accounts;
     this.tokens = { practice: token, live: liveToken };
@@ -32,14 +43,16 @@ export class FakeOanda {
     this.fillSlip = 0;        // add to the fill price (tests the re-anchor)
     this.cancelReason = null; // cancel the next market order with this reason
     this.failStatus = null;   // {match: RegExp, status} -> answer with this HTTP status
-    this.spec = { name: "XAU_USD", type: "METAL", displayName: "Gold", pipLocation: -2, displayPrecision: 3,
-      tradeUnitsPrecision: 0, minimumTradeSize: "1", maximumOrderUnits: "500000", marginRate: "0.05" };
+    this.spec = SPECS[symbol];   // the instrument candles, prices and fills use
+    this.conversions = conversions; // currency -> account currency (homeConversions), e.g. {JPY: 0.0067}
   }
 
   // ---------------------------------------------------------------- test helpers
+  quoteToHome() { return this.conversions[this.spec.name.split("_")[1]] ?? 1; }
+
   unrealized(t) {
     const close = t.units > 0 ? this.bid : this.ask;
-    return (close - t.price) * t.units;
+    return (close - t.price) * t.units * this.quoteToHome();
   }
 
   nav() {
@@ -51,7 +64,7 @@ export class FakeOanda {
   open() { return [...this.trades.values()].filter((t) => t.state === "OPEN"); }
 
   closeTrade(t, price, reason) {
-    const pl = (price - t.price) * t.units;
+    const pl = (price - t.price) * t.units * this.quoteToHome();
     this.balance += pl;
     Object.assign(t, { state: "CLOSED", realizedPL: pl, averageClosePrice: price, closeTime: this.now(), closeReason: reason });
   }
@@ -110,7 +123,7 @@ export class FakeOanda {
     const d = this.spec.displayPrecision;
     if (method === "GET" && rest === "summary") {
       const nav = this.nav();
-      const used = this.open().reduce((a, t) => a + Math.abs(t.units) * t.price * +this.spec.marginRate, 0);
+      const used = this.open().reduce((a, t) => a + Math.abs(t.units) * t.price * +this.spec.marginRate * this.quoteToHome(), 0);
       return [200, { account: { id: acct, currency: this.currency, balance: fix(this.balance, 4), NAV: fix(nav, 4),
         unrealizedPL: fix(nav - this.balance, 4), marginUsed: fix(used, 4), marginAvailable: fix(nav - used, 4),
         openTradeCount: this.open().length } }];
@@ -121,7 +134,7 @@ export class FakeOanda {
       if (!this.untradeableAsEmpty && names.some((n) => !this.instruments.includes(n))) {
         return [400, { errorMessage: "The Instrument ID(s) specified are not tradeable" }];
       }
-      return [200, { instruments: names.filter((n) => this.instruments.includes(n)).map((n) => ({ ...this.spec, name: n })) }];
+      return [200, { instruments: names.filter((n) => this.instruments.includes(n)).map((n) => SPECS[n] || { ...this.spec, name: n }) }];
     }
     if (method === "GET" && rest === "pricing") {
       const name = q.get("instruments");
@@ -129,7 +142,8 @@ export class FakeOanda {
         tradeable: this.tradeable, bids: [{ price: fix(this.bid, d), liquidity: 1000000 }],
         asks: [{ price: fix(this.ask, d), liquidity: 1000000 }], closeoutBid: fix(this.bid, d), closeoutAsk: fix(this.ask, d) }],
       homeConversions: q.get("includeHomeConversions") === "true"
-        ? [{ currency: "USD", accountGain: "1", accountLoss: "1", positionValue: "1" }] : undefined }];
+        ? Object.entries(this.conversions).map(([currency, f]) => ({ currency, accountGain: String(f), accountLoss: String(f),
+          positionValue: String(f) })) : undefined }];
     }
     if (method === "GET" && rest === "openTrades") return [200, { trades: this.open().map((t) => this.tradeJson(t)) }];
     if (method === "GET" && p[3] === "trades" && p.length === 5) {

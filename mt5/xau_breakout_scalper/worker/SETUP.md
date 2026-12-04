@@ -18,11 +18,14 @@ even when your phone is off.
 > - **Not MT5 and not your current broker.** It trades an **OANDA** demo account through OANDA's free API.
 >   The rules are a copy of the EA's rules, written in JavaScript. The MT5 backtests in the main README test
 >   the EA, not this copy. Its performance is **unverified**: run it on demo for a few weeks first.
-> - **Untested with a real OANDA account.** I couldn't reach OANDA or Cloudflare from where I built it. I tested
->   it against a stand-in OANDA built from OANDA's published API spec, inside Cloudflare's own runtime on my
->   machine (details in [For developers](#for-developers)). Watch the first trades.
-> - **OANDA doesn't offer gold to US residents.** If you live in the US, this won't work for gold. See
->   [Problems](#problems).
+> - **Only partly tested with a real OANDA account.** On Cloudflare with a real OANDA demo, the token check and
+>   account lookup worked. Placing and closing orders has only been tested against a stand-in OANDA built from
+>   OANDA's published API spec, inside Cloudflare's own runtime (details in [For developers](#for-developers)).
+>   Watch the first trades.
+> - **Currency pairs in the US, gold elsewhere.** OANDA doesn't offer gold to US residents, so the bot trades
+>   **EUR/USD** by default (any OANDA currency pair works). Outside the US you can set it to gold (`XAU_USD`).
+>   The rules were designed for gold; on currency pairs they are **completely untested**. Read
+>   [Currency pairs](#currency-pairs) before you rely on it.
 > - **Never paste your OANDA token or any password into a chat, including with me.**
 
 ## What you need
@@ -44,7 +47,8 @@ even when your phone is off.
    Tap **Generate** (agree to the API terms if asked).
 4. Copy the token: a long string of letters and numbers. You'll paste it into your bot in step 4. OANDA
    shows it only once. If you lose it, come back here, revoke it and generate a new one.
-5. Check that you have gold: in OANDA's web platform or app, search the instrument list for **XAU/USD**.
+5. In the US you'll trade a currency pair; EUR/USD is the default. Outside the US, if you want gold, check that
+   **XAU/USD** is in OANDA's instrument list.
 
 ## Step 2: Put the bot on Cloudflare (10 min)
 
@@ -90,7 +94,8 @@ look for the same idea: create a Worker from a GitHub repository, with a root di
    - **API token:** paste the token from step 1.
    - **Account ID:** leave it empty. If your token has several accounts, the panel lists them and asks you to
      copy one in.
-   - **Mode:** Demo. **Instrument:** `XAU_USD`.
+   - **Mode:** Demo. **Instrument:** `EUR_USD` (the default) with **Max spread** 2 pips. For gold (not in the
+     US): `XAU_USD` with **Max spread** 35 pips ($0.35).
 4. Tap **Start bot**. It checks the token with OANDA (a few seconds) and then shows **Running**.
 
 That's it. The bot checks for a signal at the start of every minute. You can close Safari.
@@ -122,10 +127,12 @@ The same rules as the EA (main [README](../README.md)):
   10 candles before it.
 - **Exits:** stop at 1× ATR(14) of M1, target at 1.5× the stop, time exit after 10 minutes. The stop and
   target are sent with the order and sit at OANDA, so they work even if Cloudflare has a problem.
-- **Sizing:** 0.25% of equity per trade, counting the stop, estimated slippage (0.05 per side) and the
-  commission setting. Units are rounded down; the trade is skipped if the minimum size is too risky; the size
-  is cut to fit 90% of the free margin. If the price moves more than 0.30 before the fill, OANDA cancels the
-  order.
+- **Sizing:** 0.25% of equity per trade, counting the stop, estimated slippage (0.2 pip per side on currency
+  pairs, $0.05 on gold) and the commission setting. Units are rounded down; the trade is skipped if the minimum
+  size is too risky; the size is cut to fit 90% of the free margin. If the price moves more than 2 pips
+  (currency pairs) or $0.30 (gold) before the fill, OANDA cancels the order.
+- **Spread filter:** a signal is skipped when the spread is above **Max spread** (in pips), or when the stop
+  would be inside the spread.
 - **Limits:**
   - 1% daily loss: close the trade and pause until the next trading day (17:00 New York)
   - 6% drop from peak: close the trade and halt until you reset it
@@ -138,15 +145,33 @@ Where it differs from the EA in MT5:
   runs at the start of each minute, normally within a few seconds. If it runs more than 20 seconds late, that
   minute's signal is skipped (the log says so).
 - **Time exit:** a one-off timer fires at exactly 10 minutes; the minute timer is the backup.
-- **Units, not lots:** OANDA trades gold in units of 1 ounce. One MT5 lot is 100 ounces.
+- **Units, not lots:** OANDA trades in units: 1 unit of EUR/USD is 1 euro, 1 unit of gold is 1 ounce. One
+  lot is 100,000 units of a currency pair, or 100 oz of gold. The **Commission per lot** setting uses those lots.
 - **Costs:** OANDA's standard pricing has no commission (the setting defaults to 0); the cost is in the
-  spread. Gold's spread at OANDA can be wider than the 0.35 maximum, and then the bot skips the signal (the log
-  shows "spread … > max"). Raising the maximum gives more trades but each costs more, and a scalper is very
+  spread. If the spread is wider than your maximum, the bot skips the signal (the log shows
+  "spread … pips > max"). Raising the maximum gives more trades but each costs more, and a scalper is very
   sensitive to that.
-- **Bot clock:** the trading hours use New York time + 7 hours, the server clock most MT5 gold brokers use.
+- **Bot clock:** the trading hours use New York time + 7 hours, the server clock most MT5 brokers use.
   The default 09:00–21:00 is 02:00–14:00 in New York.
 - **Candles:** OANDA's bid candles, like MT5's charts.
 - **No backtest** here. To test the rules, backtest the EA in MT5 or run this on demo for a few weeks.
+
+## Currency pairs
+
+What changes when the bot trades EUR/USD instead of gold:
+- **Small stops.** The stop is 1× the average 1-minute range. On EUR/USD that is often only 1–3 pips, so the
+  spread is a big share of it. In quiet hours many signals are skipped ("stop distance … is inside the spread"),
+  and every trade starts further behind than on gold. That makes this scalper harder to make work on currency
+  pairs. Watch the results on demo before trusting it.
+- **Big positions.** The bot risks 0.25% of equity whatever the stop, so a 2-pip stop on a $100,000 demo means
+  about 1,000,000 units (10 lots). That's still a 0.25% loss at the stop, but leverage is high, and a sudden jump
+  (news, the weekend gap) can go past the stop. The size is also capped by the free margin; US rules allow up to
+  50:1 leverage on major pairs.
+- **Hours.** Currency pairs trade from Sunday 17:00 to Friday 17:00 New York time. They move most from the
+  London open to the New York midday (about 03:00–12:00 New York, 10:00–19:00 on the bot clock); the default
+  09:00–21:00 covers that.
+- **Which pair.** EUR/USD usually has the tightest spread. Others work too (`GBP_USD`, `USD_JPY`, …): type the
+  name as OANDA writes it, and check the spread on the panel's **Market** box to set **Max spread**.
 
 ## Why it stays free
 
@@ -174,10 +199,12 @@ late. OANDA's demo and API are free.
 | Build failed: no wrangler configuration found | Check the root directory: `mt5/xau_breakout_scalper/worker`. |
 | Build failed: root directory not found | Cloudflare built the `master` branch, which doesn't have the bot yet. Go to xaubot → **Settings → Build → Branch control**, change the production branch to `claude/upbeat-albattani-dycyfa` and save. A new push to that branch then builds it (retrying the failed build would build `master` again). |
 | **OANDA refused the token** | Make the token while logged in to the **demo** account, copy all of it, and paste it again. A token from the live area only works with Real money, and the other way round. |
-| **Account … can't trade XAU_USD** | OANDA doesn't offer gold to everyone; US residents can't trade it there. The bot is built for gold, so this free route doesn't work for you. Tell me and we'll look at other options. |
+| **Account … can't trade XAU_USD** (or "The Instrument ID(s) specified are not tradeable") | OANDA doesn't offer gold to everyone; US residents can't trade it there. Set **Instrument** to `EUR_USD` and **Max spread** to 2. |
+| **Account … can't trade …** another name | Type the instrument as OANDA writes it, with an underscore: `EUR_USD`, `GBP_USD`, `USD_JPY`. |
 | **Your token has 2 accounts** | Copy one of the listed IDs into Account ID. |
 | **Not responding** | Right after setup, wait 15 minutes. Otherwise check Cloudflare → xaubot → Settings → **Triggers**: it should list the cron `* * * * *`. Logs are under **Observability**. |
 | Many "Skip … spread … > max" | OANDA's spread is wider than your maximum. See *Costs* above before raising it. |
+| Many "stop distance … is inside the spread" | The market is quiet: the 1-minute range is smaller than the spread. Normal for currency pairs outside the busy hours; see [Currency pairs](#currency-pairs). |
 | **Order failed: …** | The reason comes from OANDA (for example INSUFFICIENT_MARGIN, MARKET_HALTED or BOUNDS_VIOLATION). |
 | Forgot the panel password | Change `PANEL_PASSWORD` in Cloudflare. Every phone is logged out, and the saved OANDA token can no longer be decrypted, so the bot stops. Log in, paste a token (make a new one at OANDA if needed) and start again. |
 | "Too many wrong passwords" | Login locks for 15 minutes after 5 wrong tries. The bot keeps trading meanwhile. |
@@ -207,8 +234,8 @@ phrase. The panel then shows a red **REAL MONEY** banner.
   `src/auth.js` (sessions, token encryption), `src/bot.js` (the Durable Object), `src/index.js` (the Worker:
   panel files, API, cron). The panel is in `public/`.
 - Tests (from this folder, Node 20+): `npm install`, then
-  - `npm test`: 30 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
-    clock
+  - `npm test`: 34 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
+    clock, for gold, EUR/USD and USD/JPY
   - `npm run e2e`: starts the fake OANDA and `wrangler dev` (Cloudflare's runtime) and drives the panel API and
     the minute timer; checks an entry, the panel close and the alarm-based time exit. Takes about 3 minutes.
 - `OANDA_TEST_URL` points the bot at a test server. Never set it on Cloudflare: the token would be sent there.

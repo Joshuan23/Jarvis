@@ -7,6 +7,7 @@ import { DEFAULTS, LIVE_PHRASE } from "../src/engine.js";
 import { FakeOanda, TOKEN, ACCOUNT } from "./fake_oanda.js";
 
 const MIN = 60_000;
+const GOLD = { symbol: "XAU_USD", max_spread_pips: 35 };   // the EA's defaults: $0.35/oz
 const PASSWORD = "correct horse battery staple";
 const ORIGIN = "https://xaubot.example.workers.dev";
 
@@ -20,9 +21,12 @@ class MemStorage {
 }
 
 class Harness {
-  constructor({ start = Date.UTC(2026, 11, 2, 10, 0, 30), password = PASSWORD, fake = {} } = {}) {
+  constructor({ start = Date.UTC(2026, 11, 2, 10, 0, 30), password = PASSWORD, fake = {}, scale = { base: 2650, k: 1 },
+    settings = GOLD } = {}) {
     this.clock = start;                                  // Wed 2 Dec 2026, 12:00:30 on the bot clock
     this.fake = new FakeOanda({ now: () => this.clock, bid: 2651.5, ask: 2651.75, ...fake });
+    this.scale = scale;                                  // candle prices: base, and k = size of the gold test's $1
+    this.settings = settings;
     this.storage = new MemStorage();
     this.env = { PANEL_PASSWORD: password };
     this.newCore();
@@ -54,21 +58,22 @@ class Harness {
   }
 
   connect(extra = {}, settings = {}) {
-    return this.req("POST", "/api/connect", { token: TOKEN, mode: "demo", settings: { ...DEFAULTS, ...settings }, ...extra });
+    return this.req("POST", "/api/connect", { token: TOKEN, mode: "demo", settings: { ...DEFAULTS, ...this.settings, ...settings }, ...extra });
   }
 
   state() { return this.req("GET", "/api/state").then((r) => r.data); }
 
   /** Candles for a long (dir 1) or short (-1) breakout on the M1 candle that closed at `bar`. */
-  breakout(bar, dir = 1, base = 2650) {
-    const flat = (t) => ({ t, open: base, high: base + 0.5, low: base - 0.5, close: base });
+  breakout(bar, dir = 1, base = this.scale.base) {
+    const k = this.scale.k;
+    const flat = (t) => ({ t, open: base, high: base + 0.5 * k, low: base - 0.5 * k, close: base });
     const m1 = Array.from({ length: 30 }, (_, i) => flat(bar - (31 - i) * MIN));
-    const close = base + dir * 1.5;
-    m1.push({ t: bar - MIN, open: base, high: Math.max(base, close) + 0.05, low: Math.min(base, close) - 0.05, close });
+    const close = base + dir * 1.5 * k;
+    m1.push({ t: bar - MIN, open: base, high: Math.max(base, close) + 0.05 * k, low: Math.min(base, close) - 0.05 * k, close });
     const lastM5 = Math.floor((bar - 5 * MIN) / (5 * MIN)) * 5 * MIN;
     const m5 = Array.from({ length: 150 }, (_, i) => {
-      const px = 2600 + dir * i * 0.5;
-      return { t: lastM5 - (149 - i) * 5 * MIN, open: px, high: px + 0.3, low: px - 0.3, close: px };
+      const px = base - 50 * k + dir * i * 0.5 * k;
+      return { t: lastM5 - (149 - i) * 5 * MIN, open: px, high: px + 0.3 * k, low: px - 0.3 * k, close: px };
     });
     this.fake.m1 = m1;
     this.fake.m5 = m5;
@@ -460,4 +465,84 @@ test("setup needed when PANEL_PASSWORD is missing or short", async () => {
   assert.equal(s.data.setup_needed, true);
   const r = await h.login("short");
   assert.equal(r.status, 503);
+});
+
+
+test("EUR/USD: spread in pips, pip-sized costs and price bound, lot = 100,000 units", async () => {
+  const h = new Harness({ fake: { symbol: "EUR_USD", bid: 1.08016, ask: 1.08028 }, scale: { base: 1.08, k: 0.0002 },
+    settings: {} });                                   // the panel's defaults: EUR_USD, max spread 2.0 pips
+  await h.started();
+  h.nextMinute(3, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  const o = h.fake.orders[0];
+  // ATR = 14.6/14 x 0.0002 = 0.00020857; entry at the ask 1.08028
+  assert.equal(o.stopLossOnFill.price, "1.08007");
+  assert.equal(o.takeProfitOnFill.price, "1.08059");
+  assert.equal(o.priceBound, "1.08048");             // 2 pips
+  // 0.25% of 100,000 / (0.00021 stop + 2 x 0.2 pip slippage) = 250 / 0.00025
+  assert.equal(o.units, "1000000");
+  let v = await h.state();
+  assert.equal(v.status.spread_pips, 1.2);
+  assert.equal(v.status.max_spread_pips, 2);
+  h.fake.hitTarget([...h.fake.trades.keys()][0]);
+  h.clock += 30_000;
+  await h.core.tick();
+  v = await h.state();
+  assert.equal(v.status.recent_trades[0].exit, "TP");
+  assert.equal(v.status.recent_trades[0].net, 310);  // +0.00031 x 1,000,000 units = $310
+
+  // a 2.5-pip spread is skipped
+  h.fake.bid = 1.08016; h.fake.ask = 1.08041;
+  h.nextMinute(3, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  v = await h.state();
+  assert.match(v.status.messages.at(-1), /spread 2\.5 pips > max 2\.0/);
+
+  // commission per lot of 100,000 units: $5 round turn -> 0.00005 per unit
+  const r = await h.req("POST", "/api/connect", { mode: "demo", settings: { ...DEFAULTS, commission_per_lot: 5 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  h.fake.bid = 1.08016; h.fake.ask = 1.08028;
+  h.nextMinute(3, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 2);
+  assert.equal(h.fake.orders[1].units, "835916");    // 0.25% of 100,310 / (0.00021 + 0.00004 + 0.00005)
+});
+
+test("USD/JPY: P/L in yen converted to the account's dollars", async () => {
+  const h = new Harness({ fake: { symbol: "USD_JPY", bid: 149.516, ask: 149.528, conversions: { USD: 1, JPY: 0.0067 } },
+    scale: { base: 149.5, k: 0.02 }, settings: { symbol: "USD_JPY" } });
+  await h.started();
+  h.nextMinute(3, 1);
+  await h.core.tick();
+  const o = h.fake.orders[0];
+  assert.equal(o.stopLossOnFill.price, "149.507");
+  assert.equal(o.takeProfitOnFill.price, "149.559");
+  assert.equal(o.priceBound, "149.548");
+  // per unit: (0.021 + 2 x 0.002) x 0.0067 USD = 0.0001675 -> 250 / 0.0001675
+  assert.equal(o.units, "1492537");
+});
+
+test("settings saved before pips: gold's $ spread converts, other instruments get the default", async () => {
+  const { migrateSettings } = await import("../src/engine.js");
+  const old = { ...DEFAULTS, symbol: "XAU_USD", max_spread: 0.35 };
+  delete old.max_spread_pips;
+  const g = migrateSettings(old);
+  assert.equal(g.max_spread_pips, 35);
+  assert.equal("max_spread" in g, false);
+  const e = migrateSettings({ ...old, symbol: "EUR_USD" });
+  assert.equal(e.max_spread_pips, 2);
+  assert.equal(migrateSettings(null), null);
+  // a stored state with old settings still loads and trades
+  const h = new Harness();
+  await h.started();
+  const st = await h.storage.get("state");
+  st.settings = old;
+  await h.storage.put("state", st);
+  h.newCore();
+  h.nextMinute(3, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  assert.equal((await h.state()).status.max_spread_pips, 35);
 });
