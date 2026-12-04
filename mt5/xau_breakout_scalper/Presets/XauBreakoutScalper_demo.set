@@ -1,0 +1,35 @@
+; XauBreakoutScalper starter settings - DEMO. Every strategy value is a hypothesis to test.
+; Load in MT5: EA properties > Inputs > Load, or Strategy Tester > Inputs > right-click > Load.
+InpAllowLive=false
+InpLiveConfirm=
+InpTrendTF=5
+InpFastEMA=20
+InpSlowEMA=50
+InpSignalTF=1
+InpBreakoutBars=10
+InpAtrPeriod=14
+InpAtrStopMult=1.0
+InpRewardRisk=1.5
+InpTimeExitMinutes=10
+InpAllowLongs=true
+InpAllowShorts=true
+InpSignalWindowSec=0
+InpSessionStartHour=9
+InpSessionStartMinute=0
+InpSessionEndHour=21
+InpSessionEndMinute=0
+InpMaxSpreadPrice=0.35
+InpMaxDeviationPrice=0.30
+InpReanchorToFill=true
+InpRiskPercent=0.25
+InpCommissionPerLotRT=7.0
+InpEstSlippagePerSide=0.05
+InpMaxLots=0.0
+InpDailyLossPercent=1.0
+InpPeakDDPercent=6.0
+InpResetToken=
+InpMagic=26120401
+InpRunTag=demo
+InpWriteCsv=true
+InpMinTradesForScore=100
+InpModelCommissionIfZero=false
