@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis Crypto</title>
+<meta name="theme-color" content="#05090f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<style>
+  :root {
+    --bg: #05090f; --panel: #0b1420; --line: #16324a; --grid: #13263a; --text: #d8ecff; --muted: #7c98b3;
+    --accent: #3fd0ff; --accent-dim: #1a6f8f; --up: #3ddc97; --down: #ff6b6b; --warn: #f5b84a;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(ellipse at top, #0b1d2e 0%, var(--bg) 60%) fixed;
+    color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; align-items: center; gap: 10px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #05090fe6; backdrop-filter: blur(6px); z-index: 3; }
+  header h1 { font-size: 18px; letter-spacing: 6px; margin: 0; font-weight: 600; color: var(--accent); white-space: nowrap; }
+  header h1 span { letter-spacing: 1px; color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 6px; }
+  header .grow { flex: 1; }
+  header a { border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 10px; font-size: 13px; text-decoration: none; }
+  header a:hover { color: var(--text); border-color: var(--accent-dim); }
+
+  .wrap { max-width: 980px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  h2 { font-size: 15px; letter-spacing: .5px; color: var(--accent); margin: 0 0 10px; font-weight: 600; }
+  h3 { font-size: 14px; color: var(--text); margin: 16px 0 6px; font-weight: 600; }
+  p { margin: 6px 0; }
+  .small { color: var(--muted); font-size: 13px; }
+  .muted { color: var(--muted); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; color: var(--muted); }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .pill.on i { background: var(--up); box-shadow: 0 0 8px var(--up); }
+  .pill.paused i { background: var(--warn); }
+  .pill.off i { background: var(--down); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+  .tile { background: #070e17; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  .tile .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+  .tile .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tile .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--up); } .neg { color: var(--down); }
+
+  .btn { border: none; border-radius: 10px; padding: 8px 16px; font-size: 14px; cursor: pointer; background: var(--accent); color: #022; font-weight: 600; }
+  .btn.ghost { background: none; border: 1px solid var(--line); color: var(--muted); font-weight: 400; }
+  .btn.ghost:hover { color: var(--text); border-color: var(--accent-dim); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .tbl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--grid); padding: 7px 8px; text-align: right; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+  th:first-child, td:first-child { text-align: left; }
+  td.l, th.l { text-align: left; }
+  tr.win td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+
+  .chart { position: relative; width: 100%; height: 220px; }
+  .chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .chart .tip { position: absolute; pointer-events: none; background: #070e17f2; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 13px; white-space: nowrap; transform: translate(-50%, -110%); display: none; font-variant-numeric: tabular-nums; }
+  .chart .tip b { display: block; font-weight: 600; }
+
+  .log { font-size: 13px; max-height: 260px; overflow-y: auto; }
+  .log div { padding: 4px 0; border-bottom: 1px solid var(--grid); display: flex; gap: 10px; }
+  .log time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  .note { border-left: 3px solid var(--warn); padding: 6px 10px; background: #f5b84a0d; border-radius: 0 8px 8px 0; font-size: 14px; margin: 10px 0; }
+  .err { border-left-color: var(--down); background: #ff6b6b10; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-top: 10px; }
+  ul { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>J.A.R.V.I.S.<span>Crypto</span></h1>
+  <span class="grow"></span>
+  <a href="/charts">Charts</a>
+  <a href="/">Chat</a>
+</header>
+
+<div class="wrap">
+  <section class="card">
+    <div class="row">
+      <h2 style="margin:0">Paper trading bot</h2>
+      <span class="pill" id="state"><i></i><span>Loading…</span></span>
+      <span class="grow"></span>
+      <button class="btn ghost" id="pauseBtn" hidden>Pause</button>
+      <button class="btn ghost" id="resetBtn" hidden>Reset account</button>
+    </div>
+    <p class="small" id="strategyLine"></p>
+    <div class="tiles">
+      <div class="tile"><div class="k">Balance</div><div class="v" id="tBal">—</div><div class="s" id="tStart"></div></div>
+      <div class="tile"><div class="k">Total P&amp;L</div><div class="v" id="tPnl">—</div><div class="s" id="tPnlPct"></div></div>
+      <div class="tile"><div class="k">Today (UTC)</div><div class="v" id="tToday">—</div><div class="s" id="tTodayS"></div></div>
+      <div class="tile"><div class="k">Open P&amp;L</div><div class="v" id="tOpen">—</div><div class="s" id="tOpenS"></div></div>
+      <div class="tile"><div class="k">Trades</div><div class="v" id="tTrades">—</div><div class="s" id="tTradesS"></div></div>
+    </div>
+    <div class="note err" id="errBox" hidden></div>
+    <p class="small" id="updated" style="margin-top:10px"></p>
+  </section>
+
+  <section class="card">
+    <h2>Paper balance</h2>
+    <div class="chart" id="eqChart"></div>
+    <p class="small" id="eqNote"></p>
+  </section>
+
+  <section class="card">
+    <h2>Open positions</h2>
+    <div class="tbl" id="positions"></div>
+    <div id="pendingWrap" hidden><h3>Waiting limit orders</h3><div class="tbl" id="pending"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Recent trades</h2>
+    <div class="tbl" id="trades"></div>
+  </section>
+
+  <section class="card">
+    <h2>Activity</h2>
+    <div class="log" id="events"></div>
+  </section>
+
+  <section class="card" id="research" hidden>
+    <h2>Why this strategy</h2>
+    <p id="rIntro"></p>
+    <div class="tiles" id="rTiles"></div>
+    <h3>Backtest: <span id="rCurveTitle"></span></h3>
+    <div class="chart" id="btChart"></div>
+    <p class="small" id="rCurveNote"></p>
+    <div class="note" id="rCaveats"></div>
+    <h3>Every strategy tested, ranked on data it never saw</h3>
+    <p class="small" id="rMethod"></p>
+    <div class="tbl" id="rBoard"></div>
+    <details><summary>Your 747 BOT grid on crypto</summary><div id="rGrid"></div></details>
+    <details><summary>Month by month, coins, fees and long-only</summary><div id="rMore"></div></details>
+  </section>
+
+  <p class="small" style="text-align:center">Paper trading with pretend money on live Coinbase prices. Backtests are not guarantees: results change with market conditions. Educational use, not financial advice.</p>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let password = "";
+let status = null;
+function store(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
+
+async function api(path, body) {
+  const opts = { headers: { "Content-Type": "application/json", "X-Jarvis-Password": password } };
+  if (body) { opts.method = "POST"; opts.body = JSON.stringify(body); }
+  const res = await fetch(path, opts);
+  if (res.status === 401) {
+    password = prompt("Jarvis password:") || "";
+    store("jarvisPassword", password);
+    return api(path, body);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ── formatting ─────────────────────────────────────────────────────
+const usd = (x, sign) => x == null ? "—" : (sign ? (x >= 0 ? "+" : "−") : (x < 0 ? "−" : "")) + "$" + Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (x, d = 1) => x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d) + "%";
+const rr = (x) => x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(2) + "R";
+const px = (x) => x == null ? "—" : Number(x).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
+const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "2-digit" });
+function setText(id, text, klass) { const el = $(id); el.textContent = text; el.className = el.className.replace(/\b(pos|neg)\b/g, "").trim() + (klass ? " " + klass : ""); }
+
+function table(el, cols, rows, empty) {
+  el.textContent = "";
+  if (!rows.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = empty; el.appendChild(d); return; }
+  const t = document.createElement("table");
+  const hr = t.createTHead().insertRow();
+  for (const c of cols) { const th = document.createElement("th"); th.textContent = c.h; if (c.l) th.className = "l"; hr.appendChild(th); }
+  const tb = t.createTBody();
+  for (const r of rows) {
+    const tr = tb.insertRow();
+    if (r._class) tr.className = r._class;
+    for (const c of cols) {
+      const td = tr.insertCell();
+      const v = c.f ? c.f(r) : r[c.k];
+      td.textContent = v == null ? "—" : v;
+      if (c.l) td.classList.add("l");
+      if (c.c) { const k = c.c(r); if (k) td.classList.add(k); }
+    }
+  }
+  el.appendChild(t);
+}
+
+// ── line chart: one series, crosshair + tooltip ────────────────────
+function lineChart(el, pts, fmtY, fmtX) {
+  el.textContent = "";
+  if (!pts || pts.length < 2) return false;
+  const W = el.clientWidth || 600, H = el.clientHeight || 220, L = 64, R = 12, T = 10, B = 26;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.01 || 1; y0 -= pad; y1 += pad;
+  const x0 = xs[0], x1 = xs[xs.length - 1] === x0 ? x0 + 1 : xs[xs.length - 1];
+  const sx = x => L + (x - x0) / (x1 - x0) * (W - L - R);
+  const sy = y => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("role", "img");
+  const mk = (tag, attrs, parent = svg) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+  // clean ticks
+  const span = y1 - y0, raw = span / 4, mag = 10 ** Math.floor(Math.log10(raw)), stp = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  for (let v = Math.ceil(y0 / stp) * stp; v <= y1; v += stp) {
+    mk("line", { x1: L, x2: W - R, y1: sy(v), y2: sy(v), stroke: "#13263a", "stroke-width": 1 });
+    const t = mk("text", { x: L - 8, y: sy(v) + 4, "text-anchor": "end", fill: "#7c98b3", "font-size": 11 }); t.textContent = fmtY(v, true);
+  }
+  for (let i = 0; i < 4; i++) {
+    const x = x0 + (x1 - x0) * (i + 0.5) / 4;
+    const t = mk("text", { x: sx(x), y: H - 6, "text-anchor": "middle", fill: "#7c98b3", "font-size": 11 }); t.textContent = fmtX(x);
+  }
+  const d = pts.map((p, i) => (i ? "L" : "M") + sx(p[0]).toFixed(1) + "," + sy(p[1]).toFixed(1)).join("");
+  mk("path", { d: d + `L${sx(x1)},${H - B}L${sx(x0)},${H - B}Z`, fill: "#3fd0ff", "fill-opacity": 0.1 });
+  mk("path", { d, fill: "none", stroke: "#3fd0ff", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  const last = pts[pts.length - 1];
+  mk("circle", { cx: sx(last[0]), cy: sy(last[1]), r: 4, fill: "#3fd0ff", stroke: "#0b1420", "stroke-width": 2 });
+  const hair = mk("line", { y1: T, y2: H - B, stroke: "#7c98b3", "stroke-width": 1, visibility: "hidden" });
+  const dot = mk("circle", { r: 4, fill: "#3fd0ff", stroke: "#0b1420", "stroke-width": 2, visibility: "hidden" });
+  el.appendChild(svg);
+  const tip = document.createElement("div"); tip.className = "tip"; el.appendChild(tip);
+  const show = (clientX) => {
+    const r = svg.getBoundingClientRect(), x = (clientX - r.left) * W / r.width;
+    const tx = x0 + (x - L) / (W - L - R) * (x1 - x0);
+    let i = 0; for (let k = 1; k < pts.length; k++) if (Math.abs(pts[k][0] - tx) < Math.abs(pts[i][0] - tx)) i = k;
+    const p = pts[i], X = sx(p[0]), Y = sy(p[1]);
+    hair.setAttribute("x1", X); hair.setAttribute("x2", X); hair.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", X); dot.setAttribute("cy", Y); dot.setAttribute("visibility", "visible");
+    tip.textContent = ""; const b = document.createElement("b"); b.textContent = fmtY(p[1]); tip.appendChild(b);
+    tip.appendChild(document.createTextNode(fmtX(p[0], true)));
+    tip.style.display = "block"; tip.style.left = (X / W * r.width) + "px"; tip.style.top = (Y / H * r.height) + "px";
+  };
+  const hide = () => { hair.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
+  svg.addEventListener("pointermove", e => show(e.clientX));
+  svg.addEventListener("pointerdown", e => show(e.clientX));
+  svg.addEventListener("pointerleave", hide);
+  return true;
+}
+
+// ── bot status ──────────────────────────────────────────────────────
+const NAMES = { stop: "stop loss", target: "take profit", signal: "exit signal", time: "time limit", end: "end" };
+
+function render(s) {
+  status = s;
+  const pill = $("state");
+  const mode = s.mode === "off" ? ["off", "Off"] : s.mode === "elsewhere" ? ["paused", "Running in another Jarvis window"] : s.paused ? ["paused", "Paused"] : ["on", "Running"];
+  pill.className = "pill " + mode[0]; pill.lastElementChild.textContent = mode[1];
+  $("pauseBtn").hidden = s.mode !== "on"; $("resetBtn").hidden = s.mode !== "on";
+  $("pauseBtn").textContent = s.paused ? "Resume" : "Pause";
+  const st = s.strategy, set = s.settings;
+  const feeWords = { perps: "low futures-style fees", active: "mid-tier spot fees", retail: "entry-level spot fees" }[set.fee_level] || set.fee_level;
+  $("strategyLine").textContent = `${st.name} · ${st.timeframe}-minute candles · ${st.entry === "limit" ? "limit-order entries" : "market entries"} · ${set.coins.join(", ")} · risks ${set.risk_pct}% per trade · ${set.long_only ? "long only" : "long & short"} · ${feeWords} (${(set.fees.taker * 100).toFixed(2)}% taker)`;
+  setText("tBal", usd(s.balance)); $("tStart").textContent = "started with " + usd(set.start_balance);
+  setText("tPnl", usd(s.pnl_total, true), cls(s.pnl_total)); $("tPnlPct").textContent = pct(s.pnl_total_pct, 2);
+  setText("tToday", usd(s.pnl_today, true), cls(s.pnl_today)); $("tTodayS").textContent = s.halted_today ? "daily loss limit hit" : `limit −${set.daily_loss_limit_pct}%`;
+  setText("tOpen", usd(s.unrealized, true), cls(s.unrealized)); $("tOpenS").textContent = s.positions.length + " open";
+  setText("tTrades", String(s.trade_count)); $("tTradesS").textContent = s.trade_count ? `win rate ${(s.win_rate * 100).toFixed(0)}% · avg ${rr(s.avg_r)}` : "none closed yet";
+  const err = s.last_error && Date.now() - s.last_error[0] < 3600e3 ? s.last_error[1] : null;
+  $("errBox").hidden = !err; if (err) $("errBox").textContent = "Last data problem: " + err;
+  $("updated").textContent = s.last_run ? "Last checked the market " + when(s.last_run) + ". Paper account opened " + new Date(s.created).toLocaleDateString() + "." : "Waiting for the first market check…";
+
+  const pts = s.equity_curve.slice();
+  if (pts.length >= 2) pts.push([Date.now(), s.balance]);
+  const drew = pts.length >= 3 && lineChart($("eqChart"), pts, (v, axis) => axis ? "$" + Math.round(v).toLocaleString() : usd(v), (x, full) => full ? when(x) : day(x));
+  $("eqChart").hidden = !drew;
+  $("eqNote").textContent = drew ? "Closed-trade balance over time; open trades are not included." :
+    "The line appears after the first trade closes. In the backtest this strategy averaged about 2 trades a day across 4 coins, so expect some quiet hours.";
+
+  table($("positions"), [
+    { h: "Coin", k: "coin" }, { h: "Side", f: r => r.side, c: r => r.side === "long" ? "pos" : "neg" },
+    { h: "Size", f: r => px(r.qty) }, { h: "Entry", f: r => px(r.entry) }, { h: "Now", f: r => px(r.price) },
+    { h: "Stop", f: r => px(r.stop) }, { h: "Target", f: r => px(r.target) },
+    { h: "Open P&L", f: r => usd(r.unrealized, true), c: r => cls(r.unrealized) },
+    { h: "Time left", f: r => { const m = (r.max_hold - r.bars_held) * st.timeframe; return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m"; } },
+  ], s.positions, "No open trades. The bot is waiting for a setup.");
+  $("pendingWrap").hidden = !s.pending.length;
+  table($("pending"), [
+    { h: "Coin", k: "coin" }, { h: "Order", f: r => "limit " + r.side }, { h: "Price", f: r => px(r.price) },
+    { h: "Stop", f: r => px(r.stop) }, { h: "Target", f: r => px(r.target) }, { h: "Expires in", f: r => r.bars_left * st.timeframe + " min" },
+  ], s.pending, "");
+  table($("trades"), [
+    { h: "Closed", f: r => when(r.exit_t) }, { h: "Coin", k: "symbol" }, { h: "Side", f: r => r.side > 0 ? "long" : "short" },
+    { h: "Entry", f: r => px(r.entry) }, { h: "Exit", f: r => px(r.exit) }, { h: "Why", f: r => NAMES[r.reason] || r.reason, l: true },
+    { h: "R", f: r => rr(r.r), c: r => cls(r.r) }, { h: "P&L", f: r => usd(r.pnl, true), c: r => cls(r.pnl) },
+  ], s.trades, "No closed trades yet.");
+  const ev = $("events"); ev.textContent = "";
+  if (!s.events.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Nothing yet."; ev.appendChild(d); }
+  for (const [t, msg] of s.events) {
+    const row = document.createElement("div"); const tm = document.createElement("time"); tm.textContent = when(t);
+    const m = document.createElement("span"); m.textContent = msg; row.append(tm, m); ev.appendChild(row);
+  }
+}
+
+async function refresh() {
+  try { render(await api("/api/crypto/status")); }
+  catch (e) { $("state").className = "pill off"; $("state").lastElementChild.textContent = "Can't reach Jarvis"; }
+}
+
+$("pauseBtn").onclick = async () => { await api("/api/crypto/control", { action: status.paused ? "resume" : "pause" }); refresh(); };
+$("resetBtn").onclick = async () => {
+  if (!confirm("Reset the paper account? This closes the books on every paper trade and starts over with the starting balance.")) return;
+  await api("/api/crypto/control", { action: "reset" }); refresh();
+};
+
+// ── research ────────────────────────────────────────────────────────
+function tile(parent, k, v, s, klass) {
+  const d = document.createElement("div"); d.className = "tile";
+  const a = document.createElement("div"); a.className = "k"; a.textContent = k;
+  const b = document.createElement("div"); b.className = "v" + (klass ? " " + klass : ""); b.textContent = v;
+  const c = document.createElement("div"); c.className = "s"; c.textContent = s || "";
+  d.append(a, b, c); parent.appendChild(d);
+}
+
+function renderResearch(r) {
+  if (!r || !r.winner || !r.winner_report) return;
+  $("research").hidden = false;
+  const w = r.winner_report, f = w.full, fee = r.fees[r.select_fee];
+  const months = Object.values(w.monthly_r), up = months.filter(x => x > 0).length;
+  $("rIntro").textContent = `Out of ${r.total_backtests.toLocaleString()} backtests on ${r.coins.join(", ")} (1-minute data, ${r.periods.train[0]} to ${r.periods.holdout[1]}), the strategy that held up best was: ${w.name}. ${w.summary}`;
+  const t = $("rTiles"); t.textContent = "";
+  tile(t, "Return", pct(f.ret_pct), "risking 0.5% per trade", cls(f.ret_pct));
+  tile(t, "Worst drawdown", "−" + f.max_dd_pct.toFixed(1) + "%", "peak to trough");
+  tile(t, "Trades", f.trades.toLocaleString(), `${f.per_day.toFixed(1)} a day, all coins`);
+  tile(t, "Win rate", (f.win_rate * 100).toFixed(0) + "%", `avg ${rr(f.avg_r)} per trade`);
+  tile(t, "Months up", `${up} of ${months.length}`, "after fees");
+  $("rCurveTitle").textContent = "paper balance growth, $1 start";
+  lineChart($("btChart"), w.equity_curve, (v, axis) => axis ? "$" + v.toFixed(2) : "$" + v.toFixed(3), (x, full) => full ? day(x) : day(x));
+  $("rCurveNote").textContent = `Includes ${(fee.taker * 100).toFixed(2)}% taker / ${(fee.maker * 100).toFixed(2)}% maker fees and ${(fee.slippage * 100).toFixed(2)}% slippage per market fill. Training: ${r.periods.train[0]} – ${r.periods.train[1]}. Out-of-sample test: ${r.periods.test[0]} – ${r.periods.test[1]}. Final holdout: ${r.periods.holdout[0]} – ${r.periods.holdout[1]}.`;
+  const lo = w.long_only, act = w.other_fees.active, ret = w.other_fees.retail, sh = w.by_side.short, lg = w.by_side.long;
+  const cav = $("rCaveats"); cav.textContent = "";
+  const b = document.createElement("b"); b.textContent = "Read before trusting it:"; cav.appendChild(b);
+  const ul = document.createElement("ul"); cav.appendChild(ul);
+  for (const line of [
+    `Fees decide everything. At low futures-style fees it made ${pct(f.ret_pct)}. At typical mid-tier spot fees it made ${pct(act.ret_pct)}, and at entry-level spot fees ${pct(ret.ret_pct)}.`,
+    `It needs to short. Shorts averaged ${rr(sh.avg_r)} and longs ${rr(lg.avg_r)}; long-only (spot) made ${pct(lo.ret_pct)}. The test year was a bear market, which favored shorts.`,
+    `No 1-minute strategy passed. Every fast, many-trades-a-day version lost money because fees and slippage cost more than the edge; the only near-miss was the once-a-day New York open breakout.`,
+    `A backtest is not a promise. Let it run on paper for a few weeks before thinking about real money.`,
+  ]) { const li = document.createElement("li"); li.textContent = line; ul.appendChild(li); }
+
+  $("rMethod").textContent = "Each strategy's settings were tuned on the training months only, then judged on later months it never saw. Net of the low (futures-style) fee level. Passed = profitable out-of-sample on at least 3 of 4 coins.";
+  const label = c => `${c.name}`;
+  const allRows = r.candidates.map(c => ({ ...c, _class: (c.key === r.winner.key && c.tf === r.winner.tf && c.entry === r.winner.entry) ? "win" : "" }));
+  const showAll = $("rBoard").dataset.all === "1";
+  const rows = showAll ? allRows : allRows.slice(0, 12);
+  table($("rBoard"), [
+    { h: "Strategy", f: c => label(c) + (c._class ? "  ← picked" : ""), l: true },
+    { h: "Candles", f: c => c.tf + "m" }, { h: "Entry", f: c => c.entry },
+    { h: "Trades", f: c => c.test[r.select_fee].n },
+    { h: "Avg/trade", f: c => rr(c.test[r.select_fee].avg_r), c: c => cls(c.test[r.select_fee].avg_r) },
+    { h: "Return", f: c => pct(c.test[r.select_fee].ret_pct), c: c => cls(c.test[r.select_fee].ret_pct) },
+    { h: "Coins up", f: c => c.test[r.select_fee].coins_up + "/" + r.coins.length },
+    { h: "Holdout", f: c => rr(c.holdout[r.select_fee].avg_r), c: c => cls(c.holdout[r.select_fee].avg_r) },
+    { h: "Passed", f: c => c.passes ? "yes" : "no" },
+  ], rows, "");
+  if (allRows.length > 12) {
+    const more = document.createElement("button"); more.className = "btn ghost"; more.style.marginTop = "8px";
+    more.textContent = showAll ? "Show top 12" : `Show all ${allRows.length}`;
+    more.onclick = () => { $("rBoard").dataset.all = showAll ? "" : "1"; renderResearch(r); };
+    $("rBoard").appendChild(more);
+  }
+
+  const g = $("rGrid"); g.textContent = "";
+  if (r.grid_study && r.grid_study.length) {
+    const p = document.createElement("p"); p.className = "small";
+    p.textContent = "Your 747 BOT gold preset is a martingale grid: it adds bigger trades as price moves against it and closes the whole basket at a small profit, with a 4% equity stop. Rebuilt for crypto with the same rules, it wins almost every basket and still loses: one equity-stop hit wipes out hundreds of small wins. With zero fees it sometimes made money, but no exchange is free.";
+    g.appendChild(p); const tb = document.createElement("div"); tb.className = "tbl"; g.appendChild(tb);
+    table(tb, [
+      { h: "Coin", k: "coin" }, { h: "Grid step", f: x => x.step_pct.toFixed(2) + "%" }, { h: "Fees", f: x => x.fees === "zero" ? "none" : "low" },
+      { h: "Baskets won", f: x => (x.win_rate * 100).toFixed(1) + "%" },
+      { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) }, { h: "Max drawdown", f: x => "−" + x.max_dd_pct.toFixed(0) + "%" },
+    ], r.grid_study, "");
+  }
+
+  const m = $("rMore"); m.textContent = "";
+  const h1 = document.createElement("h3"); h1.textContent = "Result by month (R = multiples of the amount risked)"; m.appendChild(h1);
+  const t1 = document.createElement("div"); t1.className = "tbl"; m.appendChild(t1);
+  table(t1, [{ h: "Month", k: "m" }, { h: "Total R", f: x => rr(x.r), c: x => cls(x.r) }],
+    Object.entries(w.monthly_r).map(([k, v]) => ({ m: k, r: v })), "");
+  const h2 = document.createElement("h3"); h2.textContent = "By coin"; m.appendChild(h2);
+  const t2 = document.createElement("div"); t2.className = "tbl"; m.appendChild(t2);
+  table(t2, [{ h: "Coin", k: "c" }, { h: "Trades", f: x => x.trades }, { h: "Win rate", f: x => (x.win_rate * 100).toFixed(0) + "%" },
+    { h: "Avg/trade", f: x => rr(x.avg_r), c: x => cls(x.avg_r) }, { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) }],
+    Object.entries(w.by_coin).map(([c, v]) => ({ c, ...v })), "");
+  const h3 = document.createElement("h3"); h3.textContent = "Fees and direction"; m.appendChild(h3);
+  const t3 = document.createElement("div"); t3.className = "tbl"; m.appendChild(t3);
+  table(t3, [{ h: "Version", k: "n", l: true }, { h: "Trades", f: x => x.trades }, { h: "Avg/trade", f: x => rr(x.avg_r), c: x => cls(x.avg_r) },
+    { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) }, { h: "Max drawdown", f: x => "−" + x.max_dd_pct.toFixed(1) + "%" }], [
+    { n: `Low fees (${(fee.taker * 100).toFixed(2)}% taker), long + short`, ...f },
+    { n: "Low fees, long only (spot)", ...lo },
+    { n: `Mid spot fees (${(r.fees.active.taker * 100).toFixed(2)}% taker)`, ...act },
+    { n: `Entry-level spot fees (${(r.fees.retail.taker * 100).toFixed(2)}% taker)`, ...ret },
+  ], "");
+}
+
+password = load("jarvisPassword") || "";
+refresh();
+setInterval(refresh, 30000);
+api("/api/crypto/research").then(renderResearch).catch(() => {});
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (status) render(status); api("/api/crypto/research").then(renderResearch).catch(() => {}); }, 300); });
+</script>
+</body>
+</html>

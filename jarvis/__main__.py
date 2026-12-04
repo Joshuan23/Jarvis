@@ -3,6 +3,10 @@
     python -m jarvis web --host 0.0.0.0 --port 8000
     python -m jarvis chat            # text chat in the terminal
     python -m jarvis voice [--wake]  # voice chat with your computer's mic
+    python -m jarvis crypto run      # crypto paper-trading bot in the terminal
+    python -m jarvis crypto status   # paper account summary
+    python -m jarvis crypto research # re-run the strategy research on fresh data
+    python -m jarvis crypto reset    # start the paper account over
 """
 
 import argparse
@@ -22,10 +26,16 @@ def main() -> None:
     sub.add_parser("chat", help="Text chat in the terminal")
     v = sub.add_parser("voice", help="Voice chat in the terminal")
     v.add_argument("--wake", action="store_true", help="Only respond when you say 'Jarvis'")
+    c = sub.add_parser("crypto", help="Crypto paper-trading bot")
+    c.add_argument("action", choices=["run", "status", "research", "reset"], nargs="?", default="status")
+    c.add_argument("--months", type=int, default=12, help="research: months of history to test on")
     args = parser.parse_args()
 
     # Imported after load_dotenv() so settings from .env are picked up.
-    if args.mode == "chat":
+    if args.mode == "crypto":
+        from .crypto.cli import main as crypto_main
+        crypto_main(args.action, months=args.months)
+    elif args.mode == "chat":
         from .cli import chat
         chat()
     elif args.mode == "voice":

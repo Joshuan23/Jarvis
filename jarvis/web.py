@@ -10,6 +10,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .brain import Jarvis
 from .charts import ChartAnalyst
+from .crypto.paper import BotRunner, PaperBot, load_research
 
 STATIC = Path(__file__).parent / "static"
 PASSWORD = os.environ.get("JARVIS_PASSWORD", "")
@@ -20,6 +21,11 @@ app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # room for several screenshots
 jarvis = Jarvis()
 analyst = ChartAnalyst()
+
+# Crypto paper-trading bot: runs in the background while the web app is up.
+# Set JARVIS_CRYPTO_BOT=off in .env to keep it stopped.
+CRYPTO_ON = os.environ.get("JARVIS_CRYPTO_BOT", "on").strip().lower() not in ("0", "off", "false", "no")
+crypto_runner = BotRunner().start() if CRYPTO_ON else None
 
 
 def require_password(fn):
@@ -40,6 +46,11 @@ def index():
 @app.get("/charts")
 def charts_page():
     return send_from_directory(STATIC, "charts.html")
+
+
+@app.get("/crypto")
+def crypto_page():
+    return send_from_directory(STATIC, "crypto.html")
 
 
 @app.get("/manifest.webmanifest")
@@ -123,6 +134,44 @@ def analyze_chart():
         yield "data: [DONE]\n\n"
 
     return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _crypto_bot() -> PaperBot:
+    return crypto_runner.bot if crypto_runner else PaperBot()
+
+
+@app.get("/api/crypto/status")
+@require_password
+def crypto_status():
+    bot = _crypto_bot()
+    data = bot.status(live_prices=True)
+    data["running"] = bool(crypto_runner) and not crypto_runner.blocked
+    data["mode"] = "off" if not crypto_runner else ("elsewhere" if crypto_runner.blocked else "on")
+    return jsonify(data)
+
+
+@app.get("/api/crypto/research")
+@require_password
+def crypto_research():
+    return jsonify(load_research() or {})
+
+
+@app.post("/api/crypto/control")
+@require_password
+def crypto_control():
+    action = str((request.get_json(silent=True) or {}).get("action", ""))
+    if not crypto_runner:
+        return jsonify(error="The crypto bot is turned off (JARVIS_CRYPTO_BOT=off)."), 409
+    bot = crypto_runner.bot
+    if action == "pause":
+        bot.set_paused(True)
+    elif action == "resume":
+        bot.set_paused(False)
+    elif action == "reset":
+        bot.reset()
+    else:
+        abort(400)
+    return jsonify(ok=True)
 
 
 def run(host: str = "127.0.0.1", port: int = 8000) -> None:

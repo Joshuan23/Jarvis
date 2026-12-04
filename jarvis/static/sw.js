@@ -1,7 +1,7 @@
 // Minimal service worker so Jarvis can be installed as an app.
 // It caches the app shell; conversations always go to the live server.
-const CACHE = "jarvis-v2";
-const SHELL = ["/", "/charts", "/manifest.webmanifest", "/static/icon-192.png", "/static/icon-512.png"];
+const CACHE = "jarvis-v3";
+const SHELL = ["/", "/charts", "/crypto", "/manifest.webmanifest", "/static/icon-192.png", "/static/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

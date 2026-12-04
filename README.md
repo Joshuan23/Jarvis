@@ -7,6 +7,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 - **Remembers you.** It picks up on things you tell it (your name, people in your life, goals, routines) and remembers them in future conversations. Your chat history also carries over from day to day.
 - **Knows what's happening now.** It searches the web for news, weather, sports, prices, and so on.
 - **Analyzes chart screenshots.** Upload a screenshot of a trading chart (or any chart) and Jarvis reads it for you. See [Chart analysis](#chart-analysis).
+- **Runs a crypto paper-trading bot.** Your FlowEdge XAUUSD strategy, adapted for crypto and picked by testing 2,920 strategy variants, trades pretend money on live Coinbase prices. See [Crypto bot](#crypto-paper-trading-bot).
 - **Works as a phone app.** Install it on your home screen (see [Make it a phone app](#make-it-a-phone-app)).
 
 ## Setup (about 5 minutes)
@@ -30,6 +31,9 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 | `./start.sh chat` | Text chat in the terminal |
 | `./start.sh voice` | Voice chat with your computer's mic, no browser needed (extra install below) |
 | `./start.sh voice --wake` | Same, but Jarvis only responds when you say "Jarvis ..." |
+| `./start.sh crypto run` | Crypto paper-trading bot in the terminal (it also runs inside the web app) |
+| `./start.sh crypto status` | Paper account summary |
+| `./start.sh crypto research` | Re-run the strategy research on the latest 12 months of data (~10 minutes) |
 
 ### Voice in the terminal (optional)
 
@@ -53,6 +57,46 @@ Open **http://localhost:8000/charts**, or tap **Charts** at the top of the app.
 To keep the analysis accurate, Jarvis only quotes numbers it can see on the chart, marks estimates with `~`, and tells you when something is too small or cut off to read. For the best results, use full-resolution screenshots with the price axis and indicator labels visible. Tick **Check recent news** to also have Jarvis search the web for news about the instrument.
 
 Chart analysis uses deeper thinking than chat by default (`JARVIS_CHART_EFFORT=high`), so each analysis takes a little longer and costs a few cents. AI can still misread a chart, so double-check key levels on the live chart. It's educational analysis, not financial advice.
+
+## Crypto paper-trading bot
+
+Open **http://localhost:8000/crypto**, or tap **Crypto** at the top of the app. You can also ask Jarvis "how's my crypto bot doing?"
+
+The bot starts automatically with the web app and trades **pretend money** ($10,000 to start) on live Coinbase prices for BTC, ETH, SOL and XRP. It needs no exchange account or API key, and nothing real is ever bought or sold.
+
+### Which strategy, and why
+
+The goal was the best scalping strategy for crypto, so Jarvis tested nine strategy families (EMA pullbacks, VWAP and Bollinger reversion, RSI(2), breakouts, volatility squeezes, the New York open range, Supertrend, and your FlowEdge ICT logic from the XAUUSD bot) on 1-, 5- and 15-minute candles, with market or limit entries: **2,920 backtests** on 13 months of 1-minute data (Nov 2025 to Nov 2026).
+
+To avoid fooling itself, settings were tuned on the first 8 months, strategies were ranked only on the next 4 months they had never seen, and the last month was kept as a final holdout. Every number includes fees and slippage.
+
+**Winner: the FlowEdge ICT logic** (liquidity sweep, then market-structure shift, with at least 4 of 5 confluences) on **15-minute candles with limit-order entries**. Over the 13 months it made **+47.7%** risking 0.5% per trade, with a **9.5% worst drawdown**. That came from 770 trades, a 46% win rate and +0.10R per trade on average. It was up in 10 of 13 months, profitable on all four coins, and profitable in the training, test and holdout periods. The live bot was replayed over 4 months of history and made the same trades as the backtest.
+
+What the research also found, so you know the limits:
+
+- **True 1-minute scalping didn't work.** Fees and slippage cost about 0.4 to 1.7 times the amount risked per trade on 1-minute charts, more than any edge. No 1-minute strategy passed.
+- **Fees decide everything.** The winner needs low, futures-style fees (about 0.03% taker / 0% maker). At typical mid-tier spot fees (0.20% taker) it lost 18%, and at entry-level spot fees (0.60% taker) it lost 83%.
+- **It needs to short.** The test year was a bear market (BTC −46%) and most of the profit came from shorts. Long-only (spot) was roughly break-even (+3%).
+- **Your 747 BOT grid** (martingale, the `XAUUSDH1BOT747.set` preset) was rebuilt for crypto too. It won 94 to 99% of its baskets and still lost 75 to 98% of the account, because one 4% equity stop wipes out hundreds of tiny wins.
+
+The **Crypto** page shows all of this: the leaderboard, the backtest curve, month-by-month results, and the grid study. Run it on paper for a few weeks before thinking about real money. A backtest is not a promise.
+
+### Settings
+
+Add these to `.env` if you want to change them:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `JARVIS_CRYPTO_BOT` | `on` | `off` stops the bot from running inside the web app |
+| `JARVIS_CRYPTO_COINS` | `BTC,ETH,SOL,XRP` | Coins to trade (also available: DOGE, AVAX, LINK) |
+| `JARVIS_CRYPTO_BALANCE` | `10000` | Starting paper balance in dollars |
+| `JARVIS_CRYPTO_RISK_PCT` | `0.5` | % of the balance lost if a trade hits its stop |
+| `JARVIS_CRYPTO_MAX_LEVERAGE` | `3` | Largest position allowed, as a multiple of the balance |
+| `JARVIS_CRYPTO_FEES` | `perps` | Fee level to simulate: `perps` (0.03% taker), `active` (0.20%), `retail` (0.60%) |
+| `JARVIS_CRYPTO_LONG_ONLY` | `false` | `true` if you'd trade spot, where you can't short |
+| `JARVIS_CRYPTO_DAILY_LOSS_LIMIT_PCT` | `2` | No new trades for the rest of the UTC day after losing this much |
+
+The paper account is saved in `~/.jarvis/crypto/paper_state.json`, so restarts pick up where they left off. **Reset account** on the Crypto page (or `./start.sh crypto reset`) starts it over. `./start.sh crypto research` downloads fresh data and repeats the whole study. If a different strategy wins, the bot switches to it the next time Jarvis starts.
 
 ## Make it a phone app
 

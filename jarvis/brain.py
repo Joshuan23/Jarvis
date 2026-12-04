@@ -8,6 +8,24 @@ import anthropic
 
 from .memory import Memory
 
+
+def crypto_summary() -> str:
+    """Compact JSON of the paper bot's state for Claude to talk about."""
+    import json
+
+    try:
+        from .crypto.paper import PaperBot
+        s = PaperBot().status(live_prices=True)
+    except Exception as e:  # the bot is optional; never break chat over it
+        return f"The crypto bot status is unavailable: {e}"
+    keep = {k: s[k] for k in ("paused", "strategy", "balance", "equity", "pnl_total", "pnl_total_pct", "pnl_today",
+                              "unrealized", "positions", "pending", "trade_count", "win_rate", "avg_r")}
+    keep["settings"] = {k: s["settings"][k] for k in ("coins", "risk_pct", "start_balance", "long_only", "fee_level")}
+    keep["recent_trades"] = [{k: t[k] for k in ("symbol", "side", "entry", "exit", "reason", "pnl", "r")}
+                             for t in s["trades"][:8]]
+    keep["note"] = "Paper trading with pretend money on live Coinbase prices. Times are epoch milliseconds."
+    return json.dumps(keep, default=str)
+
 MODEL = os.environ.get("JARVIS_MODEL", "claude-opus-5-5")
 # low = fast, conversational. Raise to "medium" or "high" for deeper answers.
 EFFORT = os.environ.get("JARVIS_EFFORT", "low")
@@ -23,6 +41,9 @@ anything they ask: questions, planning, writing, advice, research, ideas, or jus
 - When the user shares something worth remembering long-term (their name, preferences, \
 people in their life, goals, routines, important dates), call save_memory. \
 Call forget_memory when they ask you to forget something.
+- The user runs a crypto paper-trading bot inside this app (the Crypto page). When they ask \
+how it's doing, about their trades, balance or positions, call crypto_bot_status. It trades \
+pretend money only; never present its results as real profits or as financial advice.
 - You cannot take actions in the outside world (send messages, set alarms, control devices). \
 If asked, say so briefly and offer what you can do instead."""
 
@@ -61,6 +82,13 @@ TOOLS = [
     },
 ]
 
+TOOLS.append({
+    "name": "crypto_bot_status",
+    "description": "Get the live status of the user's crypto paper-trading bot: strategy, paper balance, "
+    "profit/loss, open positions, waiting orders and the most recent closed trades.",
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+})
+
 MAX_TOOL_ROUNDS = 8
 
 
@@ -84,6 +112,8 @@ class Jarvis:
         if block.name == "save_memory" and isinstance(args.get("fact"), str) and args["fact"].strip():
             self.memory.remember(args["fact"])
             return {"type": "tool_result", "tool_use_id": block.id, "content": "Saved."}
+        if block.name == "crypto_bot_status":
+            return {"type": "tool_result", "tool_use_id": block.id, "content": crypto_summary()}
         if block.name == "forget_memory" and isinstance(args.get("text"), str) and args["text"].strip():
             n = self.memory.forget(args["text"])
             return {"type": "tool_result", "tool_use_id": block.id, "content": f"Removed {n} fact(s)."}
