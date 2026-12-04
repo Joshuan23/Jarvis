@@ -1,5 +1,8 @@
 # Run XauBot with no computer: phone only
 
+> **Want it free?** This page's setup costs money every month (see [Costs](#costs)). The free option is
+> **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the real EA in MT5 on Oracle Cloud's free server.
+
 No Windows PC and no VPS to manage. Two online services run everything. You set them up once
 in your phone's browser (about 20 minutes) and then only use the XauBot app on your phone.
 
@@ -51,7 +54,7 @@ You don't need to add your MT5 account on MetaApi. The bot does that when you ta
 1. Open **render.com** and sign up **with GitHub**. Allow Render to see the `Jarvis` repository.
 2. Tap **New +** → **Blueprint**.
 3. Choose the **Jarvis** repository and fill in:
-   - **Branch:** `claude/upbeat-albattani-dycyfa`, or `main` once this work is merged
+   - **Branch:** `claude/upbeat-albattani-dycyfa`, or the default branch (`master`) once this work is merged
    - **Blueprint path:** `mt5/xau_breakout_scalper/cloud/render.yaml`
 
    Don't use the repository's top-level `render.yaml`. That one is for Jarvis, not the bot.

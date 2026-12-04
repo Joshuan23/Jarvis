@@ -5,13 +5,13 @@ How it works
     MQL5 folders, writes a one-time startup .ini containing the login, then starts
     `terminal64.exe /portable /config:<ini>`. MT5 logs in and attaches the EA to an
     XAUUSD M1 chart. The .ini is deleted as soon as the EA reports in (or after
-    90 s at most), so the password does not stay on disk.
+    90 s at most; 300 s under Wine on Linux), so the password does not stay on disk.
   * Status: the EA rewrites MQL5\\Files\\XauBreakoutScalper_status.json every 2 s.
   * Commands: the panel writes MQL5\\Files\\XauBreakoutScalper_cmd.txt
     ("<id> pause|resume|close_all|reset_dd"); the EA executes and acknowledges.
   * Stop: optionally closes the bot's position first, then closes the terminal.
   * Watchdog: if the terminal dies while the bot should be running, it is
-    restarted with the remembered (DPAPI-encrypted) login, at most 3 times per
+    restarted with the remembered (encrypted) login, at most 3 times per
     30 minutes. Without a remembered login the panel asks you to reconnect.
 """
 from __future__ import annotations
@@ -172,7 +172,7 @@ def _tail_utf16(path: Path, lines: int = 15) -> list[str]:
 
 
 class CredentialStore:
-    """Remembers login + password + server, encrypted with Windows DPAPI.
+    """Remembers login + password + server, encrypted (Windows DPAPI, or an AES key file on Linux).
 
     A small plaintext side file keeps only login + server, so the status poll
     never has to decrypt the password.
@@ -218,8 +218,10 @@ class CredentialStore:
 
 
 class BotController:
-    def __init__(self, terminal, terminal_dir: Path, data_dir: Path, store: CredentialStore, simulate: bool = False):
+    def __init__(self, terminal, terminal_dir: Path, data_dir: Path, store: CredentialStore, simulate: bool = False,
+                 start_timeout: int = 90):
         self.term = terminal
+        self.start_timeout = start_timeout      # seconds to wait for the EA to report in after a start
         self.tdir = Path(terminal_dir)
         self.files = self.tdir / "MQL5" / "Files"
         self.presets = self.tdir / "MQL5" / "Presets"
@@ -287,9 +289,9 @@ class BotController:
                 raise InputError("Enter the account password (no saved password for this account and server)")
             password = saved["password"]
         if remember and not self.store.available:
-            raise InputError("Remembering the password needs Windows (DPAPI)")
+            raise InputError("Remembering the password is not available here")
         if not self.simulate and not (self.tdir / "MQL5" / "Experts" / f"{EA_NAME}.ex5").exists():
-            raise InputError(f"{EA_NAME}.ex5 not found in {self.tdir}\\MQL5\\Experts. "
+            raise InputError(f"{EA_NAME}.ex5 not found in {self.tdir / 'MQL5' / 'Experts'}. "
                              "Copy the .mq5 there and compile it in MetaEditor (F7) first.")
         with self.lock:
             if self.busy:
@@ -334,7 +336,7 @@ class BotController:
             self._log(f"{reason}: account {login} on {server}, {'LIVE' if self.state['live'] else 'demo'} mode, "
                       f"{settings['risk_percent']:g}% risk")
             self.term.start(ini)
-            deadline = time.time() + 90
+            deadline = time.time() + self.start_timeout
             while time.time() < deadline:            # wait for the EA to report in, then delete the ini
                 if self._current_status():
                     break
@@ -343,7 +345,7 @@ class BotController:
             ini.unlink(missing_ok=True)
         st = self._current_status()
         if not st:
-            self._log("The EA has not reported in after 90 s. Check the terminal (see Logs).")
+            self._log(f"The EA has not reported in after {self.start_timeout} s. Check the terminal (see Logs).")
         elif not st.get("connected"):
             self._log("MT5 started but is not connected to the broker yet. Check account, password and server.")
         else:
@@ -437,7 +439,7 @@ class BotController:
         else:
             self.state["desired_running"] = False
             self.state["last_error"] = ("The MT5 terminal closed unexpectedly. Enter your password to reconnect."
-                                        if not saved else "MT5 keeps closing (3 restarts in 30 min). Check the VPS.")
+                                        if not saved else "MT5 keeps closing (3 restarts in 30 min). Check the server.")
             self._save()
             self._log(self.state["last_error"])
 
@@ -463,7 +465,7 @@ class BotController:
         elif not alive:
             phase, label = ("error", "Stopped") if self.state.get("last_error") else ("stopped", "Stopped")
         elif not st:
-            starting = time.time() - self.state.get("launched_at", 0) < 120
+            starting = time.time() - self.state.get("launched_at", 0) < self.start_timeout + 30
             phase, label = ("busy", "Starting...") if starting else ("error", "Not responding")
         elif st.get("state") == "stopped" or not fresh:
             phase, label = "error", "Not responding"

@@ -1,3 +1,4 @@
 flask>=3.0
 python-dotenv>=1.0
 waitress>=3.0
+cryptography>=42; sys_platform != "win32"    # remembered login on Linux (MT5 under Wine)

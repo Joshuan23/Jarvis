@@ -71,16 +71,30 @@ elif SIMULATE:
     # simulation only: obviously NOT secure, just lets you try the "remember" option
     store = CredentialStore(DATA_DIR / "credentials.bin", lambda b: b"SIM" + b[::-1], lambda b: b[3:][::-1])
 else:
-    if not winplatform.IS_WINDOWS:
-        _fail("The panel controls MetaTrader 5, which runs on Windows. Use PANEL_SIMULATE=1 to try it elsewhere.")
     if not TERMINAL_DIR or not (Path(TERMINAL_DIR) / "terminal64.exe").exists():
-        _fail("Set MT5_TERMINAL_DIR in panel\\.env to the folder that contains terminal64.exe (e.g. C:\\MT5Bot).")
+        _fail("Set MT5_TERMINAL_DIR (panel\\.env on Windows, the service settings on Linux) to the folder that "
+              "contains terminal64.exe, e.g. C:\\MT5Bot.")
     tdir = Path(TERMINAL_DIR)
-    terminal = winplatform.WindowsTerminal(tdir)
-    store = CredentialStore(DATA_DIR / "credentials.bin", winplatform.dpapi_protect, winplatform.dpapi_unprotect)
+    if winplatform.IS_WINDOWS:
+        terminal = winplatform.WindowsTerminal(tdir)
+        store = CredentialStore(DATA_DIR / "credentials.bin", winplatform.dpapi_protect, winplatform.dpapi_unprotect)
+    else:                       # Linux: MT5 under Wine (free cloud server, see ../linux/FREE_SETUP.md)
+        import wineplatform  # noqa: E402
+
+        prefix = os.environ.get("WINEPREFIX", "")
+        if not prefix:
+            _fail("On Linux, set WINEPREFIX to the Wine folder that holds MT5 (see ../linux/FREE_SETUP.md).")
+        terminal = wineplatform.WineTerminal(tdir, Path(prefix), display=os.environ.get("DISPLAY", ":99"),
+                                             log_path=DATA_DIR / "wine.log")
+        cipher = wineplatform.FileKeyCipher(Path(os.environ.get(
+            "PANEL_KEY_FILE", str(Path.home() / ".config" / "xaubot" / "credentials.key"))))
+        store = CredentialStore(DATA_DIR / "credentials.bin", cipher.protect, cipher.unprotect)
 
 if BACKEND == "terminal":
-    bot = BotController(terminal, tdir, DATA_DIR, store, simulate=SIMULATE)
+    # MT5 under Wine on a small free server starts more slowly than on Windows
+    slow = not SIMULATE and not winplatform.IS_WINDOWS
+    bot = BotController(terminal, tdir, DATA_DIR, store, simulate=SIMULATE,
+                        start_timeout=int(os.environ.get("PANEL_START_TIMEOUT", "300" if slow else "90")))
 
 # --------------------------------------------------------------------------- Flask
 app = Flask(__name__, static_folder=None)

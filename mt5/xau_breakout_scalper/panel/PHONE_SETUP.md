@@ -1,5 +1,8 @@
 # Set up XauBot with only your phone
 
+> **Want it free?** Use **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the same EA in MT5 on Oracle Cloud's
+> free server, set up from your phone.
+>
 > **Don't want to manage a Windows server at all?** Use **[../cloud/CLOUD_SETUP.md](../cloud/CLOUD_SETUP.md)**
 > instead. The bot runs on Render and trades through MetaApi's cloud MT5 terminal, all set up in your phone's
 > browser with no remote desktop. This page is the Windows-VPS option, which runs the original EA inside MT5.
