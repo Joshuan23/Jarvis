@@ -15,6 +15,7 @@
 | `panel/` | **Phone control panel**: log the bot in, start/stop, pause, close, watch equity and risk limits. See [panel/README.md](panel/README.md); phone-only setup in [panel/PHONE_SETUP.md](panel/PHONE_SETUP.md) |
 | `linux/` | **Free, no computer**: the real EA in MT5 under Wine on Oracle Cloud's free server (or Google Cloud's), reached from your phone through Tailscale. Setup from a phone: [linux/FREE_SETUP.md](linux/FREE_SETUP.md). The installer has not yet been run with real MT5. |
 | `cloud/` | **No computer at all**: the same rules in Python, run 24/7 on Render and trading through MetaApi's hosted MT5 terminal, with the same phone panel. Setup from a phone: [cloud/CLOUD_SETUP.md](cloud/CLOUD_SETUP.md). Untested against a real MetaApi account. |
+| `worker/` | **Fully free: no card, no computer**: the same rules in JavaScript on Cloudflare's free plan, trading an **OANDA** demo account through OANDA's free API (not MT5, not your current broker), with a phone panel. Setup from an iPhone: [worker/SETUP.md](worker/SETUP.md). Untested against a real OANDA account; OANDA doesn't offer gold to US residents. |
 
 ## What the EA does
 

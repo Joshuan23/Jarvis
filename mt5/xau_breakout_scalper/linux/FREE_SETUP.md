@@ -1,5 +1,9 @@
 # Run XauBot for free, from your phone
 
+> **No card at all?** Both clouds on this page ask for a card at signup (a temporary hold). The option with no card
+> and no hold is **[../worker/SETUP.md](../worker/SETUP.md)**: the same rules on Cloudflare's free plan, trading an
+> OANDA demo account (not MT5 and not your current broker).
+
 This setup needs no computer. The real EA runs in MetaTrader 5 on a free cloud server, and you control it with
 the XauBot panel on your phone. Pick one server:
 

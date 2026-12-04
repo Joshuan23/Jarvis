@@ -1,0 +1,478 @@
+// The bot's trading logic: XauBreakoutScalper's OnTick() rules, run once a minute by Cloudflare's
+// timer (plus a one-off timer at each trade's 10-minute exit). Ported from ../cloud/engine.py.
+//
+// One tick, in the EA's order:
+//   refresh account/price/trades -> record closed trades -> UpdateRiskState -> time exits -> CheckEntry
+//
+// `st` is the persisted state (a plain object the Durable Object saves after every tick).
+// `mem` is an in-memory cache (account snapshot, instrument spec, M5 candles) that may be lost
+// at any time when Cloudflare unloads the bot; everything in it is fetched again when needed.
+
+import * as S from "./strategy.js";
+import { unixMs } from "./oanda.js";
+
+export const VERSION = "worker-1.0";
+export const TAG = "xaubot";                       // tradeClientExtensions.tag of the bot's trades
+export const LIVE_PHRASE = "I ACCEPT LIVE TRADING RISK";
+export const M1_COUNT = 80;                        // >= breakout bars + ATR period + slack
+export const M5_COUNT = 400;                       // EMA50 warm-up: the seed's weight is (49/51)^350 < 1e-6
+export const SIGNAL_LATE_MS = 20_000;              // don't enter if the minute timer ran this late
+export const TIME_EXIT_EARLY_MS = 25_000;          // minute timer: close if the 10 minutes end within 25 s
+
+// Panel setting -> [kind, default, min, max]. Ranges are enforced here, server-side.
+export const SETTINGS = {
+  symbol: ["symbol", "XAU_USD"],
+  risk_percent: ["float", 0.25, 0.01, 2.0],
+  session_start: ["time", "09:00"],
+  session_end: ["time", "21:00"],
+  max_spread: ["float", 0.35, 0.01, 5.0],
+  commission_per_lot: ["float", 0.0, 0.0, 100.0],       // per 100 units (1 lot of gold = 100 oz), round turn
+  daily_loss_percent: ["float", 1.0, 0.1, 10.0],
+  peak_dd_percent: ["float", 6.0, 0.5, 50.0],
+  breakout_bars: ["int", 10, 1, 100],
+  atr_stop_mult: ["float", 1.0, 0.1, 10.0],
+  reward_risk: ["float", 1.5, 0.1, 10.0],
+  time_exit_minutes: ["int", 10, 0, 1440],
+  allow_longs: ["bool", true],
+  allow_shorts: ["bool", true],
+};
+export const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[1]]));
+export const COMMANDS = new Set(["pause", "resume", "close_all", "reset_dd"]);
+
+export class InputError extends Error {}
+
+const label = (k) => k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+export function validateSettings(raw = {}) {
+  const out = {};
+  for (const [key, [kind, def, lo, hi]] of Object.entries(SETTINGS)) {
+    let v = raw[key] ?? def;
+    if (kind === "bool") { out[key] = !!v; continue; }
+    if (kind === "symbol") {
+      v = String(v).trim().toUpperCase();
+      if (!/^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$/.test(v)) throw new InputError("Instrument must look like XAU_USD");
+    } else if (kind === "time") {
+      v = String(v).trim();
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new InputError(`${label(key)} must look like 09:00`);
+    } else {
+      v = typeof v === "string" && v.trim() === "" ? NaN : Number(v);
+      if (kind === "int" && !Number.isInteger(v)) throw new InputError(`${label(key)} must be a whole number`);
+      if (!Number.isFinite(v)) throw new InputError(`${label(key)} must be a number`);
+      if (v < lo || v > hi) throw new InputError(`${label(key)} must be between ${lo} and ${hi}`);
+    }
+    out[key] = v;
+  }
+  if (!out.allow_longs && !out.allow_shorts) throw new InputError("Allow buys, sells, or both");
+  return out;
+}
+
+export const zeroCounters = () => ({ signals: 0, entries: 0, skip_spread: 0, skip_min_size: 0, skip_margin: 0,
+  skip_stops: 0, skip_late: 0, order_failures: 0, time_exits: 0 });
+
+export function newState() {
+  return {
+    v: 1, running: false, live: false, env: "practice", accountId: "", tokenEnv: "", settings: null,
+    risk: {}, lastSignalBar: 0, lastSignalCandle: 0, trades: {}, closed: [], counters: zeroCounters(), seq: 0,
+    messages: [], events: [], apiLog: [], lastTickMs: 0, lastTickOk: false, lastError: "", startedMs: 0,
+  };
+}
+
+export function push(list, item, max = 30) {
+  list.push(item);
+  if (list.length > max) list.splice(0, list.length - max);
+}
+
+const round = (v, d = 2) => (v === null || v === undefined || Number.isNaN(+v) ? null : Math.round(+v * 10 ** d) / 10 ** d);
+const errText = (e) => (e && e.message) || String(e);
+
+export class Engine {
+  constructor(st, api, mem, { now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    onTradeOpened = null, retryMs = 1500 } = {}) {
+    this.st = st;
+    this.api = api;
+    this.mem = mem;
+    this.now = now;
+    this.sleep = sleep;
+    this.onTradeOpened = onTradeOpened;
+    this.retryMs = retryMs;
+  }
+
+  get s() { return this.st.settings; }
+  get sym() { return this.st.settings.symbol; }
+  server() { return S.toServer(this.now()); }
+
+  note(text) { push(this.st.messages, `${S.fmtServer(this.server())}  ${text}`); }
+  apiNote(text) { push(this.st.apiLog, `${S.fmtServer(this.server())}  ${text}`); }
+
+  // ------------------------------------------------------------------ snapshot
+  async refresh() {
+    const [summary, pr, trades] = await Promise.all([this.api.summary(), this.api.pricing(this.sym),
+      this.api.openTrades()]);
+    Object.assign(this.mem, { summary, price: pr.price, homeConversions: pr.homeConversions, openTrades: trades,
+      updatedMs: this.now() });
+    const m = this.mem;
+    if (!m.spec || m.spec.name !== this.sym || this.now() - (m.specAt || 0) > 3_600_000) {
+      const spec = await this.api.instrument(this.sym);
+      if (!spec) throw new Error(`This account cannot trade ${this.sym}`);
+      m.spec = spec;
+      m.specAt = this.now();
+    }
+  }
+
+  openTrades() { return (this.mem.openTrades || []).filter((t) => t.instrument === this.sym); }
+  myTrades() {
+    return this.openTrades().filter((t) => this.st.trades[t.id] || (t.clientExtensions && t.clientExtensions.tag === TAG));
+  }
+  hasExposure() { return this.openTrades().length > 0; }    // one position on the instrument at a time
+  equity() { return +((this.mem.summary || {}).NAV || 0); }
+
+  bidAsk() {
+    const p = this.mem.price;
+    if (!p) return [0, 0];
+    const bid = +((p.bids && p.bids[0] && p.bids[0].price) || p.closeoutBid || 0);
+    const ask = +((p.asks && p.asks[0] && p.asks[0].price) || p.closeoutAsk || 0);
+    return [bid, ask];
+  }
+
+  /** Account-currency factor for amounts in the instrument's quote currency. */
+  conversion(kind) {
+    const quote = this.sym.split("_")[1];
+    const ccy = (this.mem.summary || {}).currency;
+    if (quote && quote === ccy) return 1;
+    const hc = (this.mem.homeConversions || []).find((h) => h.currency === quote);
+    if (hc && +hc[kind] > 0) return +hc[kind];
+    const q = this.mem.price && this.mem.price.quoteHomeConversionFactors;
+    if (q) return +(kind === "accountLoss" ? q.negativeUnits : q.positiveUnits) || 0;
+    return 0;
+  }
+
+  /** Track bot-tagged trades we don't know yet (e.g. after the bot's storage was reset). */
+  adopt() {
+    for (const t of this.openTrades()) {
+      if (this.st.trades[t.id] || !(t.clientExtensions && t.clientExtensions.tag === TAG)) continue;
+      const u = +t.initialUnits;
+      this.st.trades[t.id] = { id: t.id, dir: u > 0 ? 1 : -1, units: Math.abs(u), openMs: unixMs(t.openTime),
+        entry: +t.price, sl: +((t.stopLossOrder || {}).price || 0), tp: +((t.takeProfitOrder || {}).price || 0) };
+    }
+  }
+
+  /** Record the bot's trades that closed since the last tick (stop, target, time exit, panel...). */
+  async syncClosed() {
+    const open = new Set((this.mem.openTrades || []).map((t) => t.id));
+    let checked = 0;
+    for (const id of Object.keys(this.st.trades)) {
+      if (open.has(id) || checked >= 5) continue;
+      checked++;
+      let tr;
+      try {
+        tr = await this.api.trade(id);
+      } catch (e) {
+        if (e.status === 404) { delete this.st.trades[id]; continue; }
+        this.apiNote(`Trade #${id} details unavailable: ${errText(e)}`);
+        continue;
+      }
+      if (!tr || tr.state !== "CLOSED") continue;
+      const info = this.st.trades[id];
+      const net = +(tr.realizedPL || 0) + +(tr.financing || 0) + +(tr.dividendAdjustment || 0);
+      const closeMs = tr.closeTime ? unixMs(tr.closeTime) : this.now();
+      const srv = S.toServer(closeMs);
+      const exit = info.closing || this.guessExit(info, +tr.averageClosePrice);
+      push(this.st.closed, { close_time: S.fmtServer(srv), day: S.tradingDay(srv), closeMs, dir: info.dir,
+        volume: info.units, net: round(net), exit }, 50);
+      const ccy = (this.mem.summary || {}).currency || "";
+      this.note(`Closed #${id} (${exit}): ${net >= 0 ? "+" : ""}${net.toFixed(2)} ${ccy}`);
+      delete this.st.trades[id];
+    }
+  }
+
+  guessExit(info, closePrice) {
+    if (!(closePrice > 0) || !info.sl || !info.tp) return "other";
+    return Math.abs(closePrice - info.sl) <= Math.abs(closePrice - info.tp) ? "SL" : "TP";
+  }
+
+  // ------------------------------------------------------------------ the minute tick
+  async tick() {
+    await this.refresh();
+    this.adopt();
+    await this.syncClosed();
+    await this.updateRisk();
+    await this.manageTrades(TIME_EXIT_EARLY_MS);
+    await this.checkEntry();
+  }
+
+  async updateRisk() {
+    const risk = new S.RiskState(this.st.risk);
+    for (const m of risk.update(S.tradingDay(this.server()), this.equity(), this.s.daily_loss_percent,
+      this.s.peak_dd_percent)) this.note(m);
+    this.st.risk = risk.toJSON();
+    if ((risk.halted_dd || risk.daily_paused) && this.myTrades().length) {
+      await this.closeAll(risk.halted_dd ? "peak drawdown halt" : "daily loss pause", "Limit");
+    }
+  }
+
+  /** Close every trade of this bot. Returns how many closes succeeded. */
+  async closeAll(why, exitLabel) {
+    let ok = 0;
+    for (const t of this.myTrades()) {
+      try {
+        await this.api.closeTrade(t.id);
+        ok++;
+        this.note(`Closed #${t.id}: ${why}`);
+      } catch (e) {
+        if (e.status !== 404) { this.note(`Close #${t.id} (${why}) failed: ${errText(e)}`); continue; }
+      }
+      this.adopt();
+      if (this.st.trades[t.id]) this.st.trades[t.id].closing = exitLabel;
+    }
+    if (ok) await this.afterClose();
+    return ok;
+  }
+
+  /** Re-read the account and its trades after an order, so the panel shows the new equity at once. */
+  async refreshAccount() {
+    const [summary, trades] = await Promise.all([this.api.summary(), this.api.openTrades()]);
+    Object.assign(this.mem, { summary, openTrades: trades });
+  }
+
+  async afterClose() {
+    try {
+      await this.refreshAccount();
+      await this.syncClosed();
+    } catch (e) { this.apiNote(`Refresh after close failed: ${errText(e)}`); }
+  }
+
+  /** Time exit after time_exit_minutes (closes up to `earlyMs` before, to meet a minute tick). */
+  async manageTrades(earlyMs) {
+    const tmin = this.s.time_exit_minutes;
+    if (tmin <= 0) return;
+    let closed = 0;
+    for (const t of this.myTrades()) {
+      const info = this.st.trades[t.id];
+      const openMs = info ? info.openMs : unixMs(t.openTime);
+      if (this.now() - openMs < tmin * S.MIN - earlyMs) continue;
+      try {
+        await this.api.closeTrade(t.id);
+        closed++;
+        this.st.counters.time_exits++;
+        if (info) info.closing = "Time";
+        this.note(`Time exit: closed #${t.id} after ${tmin} min`);
+      } catch (e) {
+        if (e.status === 404) continue;
+        this.note(`Time exit close #${t.id} failed: ${errText(e)}`);
+      }
+    }
+    if (closed) await this.afterClose();
+  }
+
+  /** Milliseconds until the next time exit of an open bot trade, or null. */
+  nextTimeExitMs() {
+    const tmin = this.s.time_exit_minutes;
+    if (tmin <= 0) return null;
+    const due = this.myTrades().map((t) => (this.st.trades[t.id] ? this.st.trades[t.id].openMs : unixMs(t.openTime))
+      + tmin * S.MIN);
+    return due.length ? Math.min(...due) : null;
+  }
+
+  // ------------------------------------------------------------------ entries
+  async checkEntry() {
+    const bar = S.floorMinutes(this.now(), 1);
+    if (bar <= this.st.lastSignalBar) return;            // this minute was already evaluated
+    this.st.lastSignalBar = bar;
+    const r = this.st.risk;
+    if (r.halted_dd || r.daily_paused || r.remote_paused) return;
+    if (!S.inSession(this.server(), this.s.session_start, this.s.session_end)) return;
+    if (this.hasExposure()) return;
+    if (!this.mem.price || !this.mem.price.tradeable) return;    // market closed (weekend, daily break)
+    const { dir, atr } = await this.evaluate(bar);
+    if (!dir) return;
+    this.st.counters.signals++;
+    const late = this.now() - bar;
+    if (late > SIGNAL_LATE_MS) {
+      this.st.counters.skip_late++;
+      this.note(`Skip ${dir > 0 ? "BUY" : "SELL"} signal: the timer ran ${Math.round(late / 1000)} s after the candle closed`);
+      return;
+    }
+    await this.executeEntry(dir, atr);
+  }
+
+  async completed(gran, count, before, minutes) {
+    const bars = await this.api.candles(this.sym, gran, count);
+    return bars.filter((c) => c.t + minutes * S.MIN <= before);
+  }
+
+  async evaluate(bar) {
+    let m1 = await this.completed("M1", M1_COUNT, bar, 1);
+    for (let i = 0; i < 2 && (!m1.length || m1.at(-1).t < bar - S.MIN); i++) {
+      await this.sleep(this.retryMs);              // the just-closed candle can take a moment to appear
+      m1 = await this.completed("M1", M1_COUNT, bar, 1);
+    }
+    // Evaluate each signal candle once, like the EA's new-bar check: if no newer candle has appeared
+    // (no prices in the last minute), don't act on the old one again.
+    if (!m1.length || m1.at(-1).t <= (this.st.lastSignalCandle || 0)) return { dir: 0, atr: null };
+    this.st.lastSignalCandle = m1.at(-1).t;
+    const key = `${this.sym}:${S.floorMinutes(bar, S.TREND_MINUTES)}`;
+    const want = S.floorMinutes(bar - S.TREND_MINUTES * S.MIN, S.TREND_MINUTES);
+    const m = this.mem;
+    if (m.m5Key !== key || !m.m5 || !m.m5.length || m.m5.at(-1).t < want) {
+      m.m5 = await this.completed("M5", M5_COUNT, bar, S.TREND_MINUTES);
+      if (!m.m5.length || m.m5.at(-1).t < want) {
+        await this.sleep(this.retryMs);
+        m.m5 = await this.completed("M5", M5_COUNT, bar, S.TREND_MINUTES);
+      }
+      m.m5Key = key;
+    }
+    return S.evaluateSignal(m1, m.m5, bar, this.s.breakout_bars, this.s.allow_longs, this.s.allow_shorts);
+  }
+
+  /** ExecuteEntry(): spread check, ATR stop, sizing, market order with broker-side SL/TP, re-anchor. */
+  async executeEntry(dir, atr) {
+    const s = this.s, side = dir > 0 ? "BUY" : "SELL";
+    const [bid, ask] = this.bidAsk();
+    if (!(bid > 0 && ask > 0)) return;
+    const spread = ask - bid;
+    if (spread > s.max_spread + 1e-9) {
+      this.st.counters.skip_spread++;
+      this.note(`Skip ${side} signal: spread ${spread.toFixed(2)} > max ${s.max_spread.toFixed(2)}`);
+      return;
+    }
+    if (!(atr > 0)) return;
+    const spec = this.mem.spec;
+    const digits = +spec.displayPrecision;
+    const tick = 10 ** -digits;
+    const dist = s.atr_stop_mult * atr;
+    if (dist < spread + tick) {
+      this.st.counters.skip_stops++;
+      this.note(`Skip ${side} signal: stop distance ${dist.toFixed(2)} is inside the spread`);
+      return;
+    }
+    const entry = dir > 0 ? ask : bid;
+    const [sl, tp] = S.stopsFor(dir, entry, dist, s.reward_risk, tick, digits);
+    const unitDigits = +spec.tradeUnitsPrecision || 0;
+    const vstep = 10 ** -unitDigits;
+    const sm = this.mem.summary;
+    const size = S.calcUnits({
+      entry, sl, equity: this.equity(), freeMargin: +sm.marginAvailable, riskPct: s.risk_percent,
+      valuePerPriceUnit: this.conversion("accountLoss"), commissionPerUnitRT: s.commission_per_lot / 100,
+      vmin: +spec.minimumTradeSize || vstep, vmax: +spec.maximumOrderUnits || 1e9, vstep, currency: sm.currency,
+      marginPerUnit: entry * (+spec.marginRate || 0) * (this.conversion("positionValue") || this.conversion("accountLoss")),
+    });
+    if (size.units <= 0) {
+      if (size.skip === "min_size") this.st.counters.skip_min_size++;
+      else if (size.skip === "margin") this.st.counters.skip_margin++;
+      this.note(`Skip ${side} signal: ${size.why}`);
+      return;
+    }
+    const bound = dir > 0 ? entry + S.MAX_DEVIATION_PRICE : entry - S.MAX_DEVIATION_PRICE;
+    let opened;
+    try {
+      opened = await this.api.marketOrder({
+        instrument: this.sym, units: (dir * size.units).toFixed(unitDigits), sl: sl.toFixed(digits),
+        tp: tp.toFixed(digits), priceBound: bound.toFixed(digits), tag: TAG,
+        comment: `XBS ${dir > 0 ? "L" : "S"} ${atr.toFixed(2)}`,
+      });
+    } catch (e) {
+      this.st.counters.order_failures++;
+      this.note(`Order failed: ${errText(e)} (units ${size.units}, SL ${sl.toFixed(digits)}, TP ${tp.toFixed(digits)}, ` +
+        `spread ${spread.toFixed(2)})`);
+      return;
+    }
+    this.st.counters.entries++;
+    this.st.seq++;
+    const fill = +opened.price || entry;
+    const openMs = this.now();
+    const units = Math.abs(+opened.units) || size.units;
+    const info = { id: opened.tradeID, dir, units, openMs, entry: fill, sl, tp };
+    this.st.trades[opened.tradeID] = info;
+    this.note(`Opened ${side} ${units} units @ ${fill.toFixed(digits)}, SL ${sl.toFixed(digits)}, TP ${tp.toFixed(digits)}`);
+    await this.reanchor(info, dist, tick, digits);
+    if (this.onTradeOpened && s.time_exit_minutes > 0) {
+      try { await this.onTradeOpened(openMs + s.time_exit_minutes * S.MIN); } catch (e) { this.apiNote(`Exit timer: ${errText(e)}`); }
+    }
+    try { await this.refreshAccount(); } catch { /* the next tick refreshes */ }
+  }
+
+  /** ReanchorToFill(): keep the planned stop distance from the actual fill price. */
+  async reanchor(info, dist, tick, digits) {
+    const [wantSl, wantTp] = S.stopsFor(info.dir, info.entry, dist, this.s.reward_risk, tick, digits);
+    if (Math.abs(wantSl - info.sl) < tick * 0.5) return;
+    const [bid, ask] = this.bidAsk();
+    const ok = info.dir > 0 ? wantSl < bid && wantTp > bid : wantSl > ask && wantTp < ask;
+    if (!ok) return;                                   // keep the original broker-side stops
+    try {
+      await this.api.setStops(info.id, wantSl.toFixed(digits), wantTp.toFixed(digits));
+      info.sl = wantSl;
+      info.tp = wantTp;
+    } catch (e) { this.note(`Re-anchor #${info.id} failed: ${errText(e)}`); }
+  }
+
+  // ------------------------------------------------------------------ panel commands
+  async command(cmd) {
+    let result;
+    if (cmd === "pause") {
+      this.st.risk = { ...this.st.risk, remote_paused: true };
+      result = "New entries paused";
+    } else if (cmd === "resume") {
+      this.st.risk = { ...this.st.risk, remote_paused: false };
+      result = "New entries resumed";
+    } else if (cmd === "close_all") {
+      await this.refresh();
+      await this.closeAll("panel request", "Panel");
+      result = this.myTrades().length ? "Close requested; position still open (see messages)" : "Positions closed";
+    } else if (cmd === "reset_dd") {
+      await this.refresh();
+      const eq = this.equity();
+      if (!(eq > 0)) result = "Not connected to OANDA; try again";
+      else {
+        this.st.risk = { ...this.st.risk, halted_dd: false, peak_equity: eq };
+        result = `Drawdown halt cleared; peak reset to ${eq.toFixed(2)}`;
+      }
+    } else throw new InputError("Unknown command");
+    this.note(`Panel: ${result}`);
+    return result;
+  }
+
+  // ------------------------------------------------------------------ status for the panel
+  status() {
+    const st = this.st, s = st.settings, m = this.mem, sm = m.summary;
+    if (!s || !sm) return null;
+    const now = this.now(), srv = this.server();
+    const digits = m.spec ? +m.spec.displayPrecision : 2;
+    const [bid, ask] = this.bidAsk();
+    let position = null;
+    const mine = this.myTrades();
+    if (mine.length) {
+      const t = mine[0], info = st.trades[t.id] || {};
+      const openMs = info.openMs || unixMs(t.openTime);
+      const tmin = s.time_exit_minutes;
+      position = {
+        ticket: t.id, dir: +t.currentUnits > 0 ? 1 : -1, volume: Math.abs(+t.currentUnits),
+        price_open: +t.price, sl: +((t.stopLossOrder || {}).price || info.sl || 0),
+        tp: +((t.takeProfitOrder || {}).price || info.tp || 0),
+        profit: round(+(t.unrealizedPL || 0) + +(t.financing || 0)), open_time: S.fmtServer(S.toServer(openMs)),
+        seconds_to_time_exit: tmin > 0 ? Math.max(0, Math.round((openMs + tmin * S.MIN - now) / 1000)) : -1,
+      };
+    }
+    const day = S.tradingDay(srv);
+    const today = st.closed.filter((c) => c.day === day);
+    const recent = st.closed.filter((c) => now - c.closeMs < 7 * 86_400_000).slice(-10).reverse()
+      .map(({ close_time, dir, volume, net, exit }) => ({ close_time, dir, volume, net, exit }));
+    const r = st.risk;
+    return {
+      v: 1, ea_version: VERSION, backend: "oanda", state: st.running ? "running" : "stopped", message: st.lastError,
+      updated_unix: Math.floor((m.updatedMs || 0) / 1000), server_time: S.fmtServer(srv),
+      connected: !!m.updatedMs && now - m.updatedMs < 150_000, algo_allowed: true, investor_mode: false,
+      login: st.accountId, server: st.env === "live" ? "OANDA live" : "OANDA practice", company: "OANDA",
+      trade_mode: st.env === "live" ? "real" : "demo", currency: sm.currency,
+      balance: round(sm.balance), equity: round(sm.NAV), margin: round(sm.marginUsed),
+      free_margin: round(sm.marginAvailable), symbol: s.symbol,
+      bid: bid ? round(bid, digits) : null, ask: ask ? round(ask, digits) : null,
+      spread: bid && ask ? round(ask - bid, digits) : null, max_spread: s.max_spread,
+      market_open: !!(m.price && m.price.tradeable), in_session: S.inSession(srv, s.session_start, s.session_end),
+      halted_dd: !!r.halted_dd, daily_paused: !!r.daily_paused, remote_paused: !!r.remote_paused,
+      day_start_equity: round(r.day_start_equity), peak_equity: round(r.peak_equity),
+      daily_limit_pct: s.daily_loss_percent, peak_dd_limit_pct: s.peak_dd_percent, risk_pct: s.risk_percent,
+      live_enabled: st.live, position, today: { trades: today.length, net: round(today.reduce((a, c) => a + c.net, 0)) },
+      recent_trades: recent, counters: { ...st.counters }, messages: [...st.messages],
+    };
+  }
+}

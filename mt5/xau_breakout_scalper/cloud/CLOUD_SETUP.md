@@ -1,7 +1,10 @@
 # Run XauBot with no computer: phone only
 
-> **Want it free?** This page's setup costs money every month (see [Costs](#costs)). The free option is
-> **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the real EA in MT5 on Oracle Cloud's free server.
+> **Want it free?** This page's setup costs money every month (see [Costs](#costs)). Free options:
+> - **[../worker/SETUP.md](../worker/SETUP.md)**: no card and no computer. The same rules on Cloudflare's free plan,
+>   trading an OANDA demo account (not MT5 and not your current broker).
+> - **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the real EA in MT5 on Oracle Cloud's free server (needs a
+>   card for the identity check).
 
 No Windows PC and no VPS to manage. Two online services run everything. You set them up once
 in your phone's browser (about 20 minutes) and then only use the XauBot app on your phone.

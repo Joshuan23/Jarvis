@@ -1,0 +1,205 @@
+# XauBot for free: Cloudflare + OANDA, set up from your iPhone
+
+This version costs nothing: no card, no card hold, no computer, no server to manage. You set it up
+once in Safari on your iPhone (about 25 minutes). After that the bot runs on Cloudflare around the clock,
+even when your phone is off.
+
+```
+ your iPhone ──https──► XauBot on Cloudflare (free) ──API──► your OANDA demo account
+ (panel)                checks for a signal every          (places the orders; the stop
+                        minute, 24/7                        and target sit at OANDA)
+```
+
+<img src="screenshots/dashboard-test.png" width="280" alt="Dashboard during a test run with simulated prices"> <img src="screenshots/connect.png" width="280" alt="Connect form">
+
+*Screenshots from a test run against a simulated OANDA (hence the "Test mode" banner).*
+
+> **Read this first**
+> - **Not MT5 and not your current broker.** It trades an **OANDA** demo account through OANDA's free API.
+>   The rules are a copy of the EA's rules, written in JavaScript. The MT5 backtests in the main README test
+>   the EA, not this copy. Its performance is **unverified**: run it on demo for a few weeks first.
+> - **Untested with a real OANDA account.** I couldn't reach OANDA or Cloudflare from where I built it. I tested
+>   it against a stand-in OANDA built from OANDA's published API spec, inside Cloudflare's own runtime on my
+>   machine (details in [For developers](#for-developers)). Watch the first trades.
+> - **OANDA doesn't offer gold to US residents.** If you live in the US, this won't work for gold. See
+>   [Problems](#problems).
+> - **Never paste your OANDA token or any password into a chat, including with me.**
+
+## What you need
+
+- your iPhone and Safari
+- an email address
+- your **GitHub** account with this repository (`Joshuan23/Jarvis`)
+- **not needed:** a card, a computer, MT5
+
+---
+
+## Step 1: OANDA demo account and API token (10 min)
+
+1. In Safari open **oanda.com** and pick your country's site. Choose **Open a demo account** (sometimes
+   "Try a free demo"). Fill in the form and confirm the link OANDA emails you. The demo comes with virtual
+   money; you don't deposit anything.
+2. Log in to your **demo** account on OANDA's website (the "Hub").
+3. Find the API page. In most regions it's **Tools → API**; in others **My Account → Manage API Access**.
+   Tap **Generate** (agree to the API terms if asked).
+4. Copy the token: a long string of letters and numbers. You'll paste it into your bot in step 4. OANDA
+   shows it only once. If you lose it, come back here, revoke it and generate a new one.
+5. Check that you have gold: in OANDA's web platform or app, search the instrument list for **XAU/USD**.
+
+## Step 2: Put the bot on Cloudflare (10 min)
+
+1. In Safari open **dash.cloudflare.com/sign-up**, sign up with your email and confirm it. The Workers
+   free plan is the default; Cloudflare doesn't ask for a card for it.
+2. Open **Workers & Pages** (on the phone it's in the ☰ menu) → **Create application**.
+3. Choose **GitHub** (the import-a-repository option). Sign in to GitHub when asked and allow Cloudflare
+   access. "Only select repositories" → **Jarvis** is enough.
+4. Select the **Jarvis** repository and fill in:
+   - **Project / Worker name:** `xaubot` (exactly this: the build checks it)
+   - **Branch:** `claude/upbeat-albattani-dycyfa`, or `master` once this work is merged
+   - **Root directory** (may be under *Advanced* or *Build settings*): `mt5/xau_breakout_scalper/worker`
+   - **Build command:** leave empty. **Deploy command:** leave the default, `npx wrangler deploy`.
+5. Tap **Save and Deploy** (or **Deploy**). The first build takes 1–3 minutes. If Cloudflare asks you to
+   pick a **workers.dev subdomain**, choose any name.
+6. When it's done, note the address on the Worker's page, like `https://xaubot.yourname.workers.dev`.
+
+The screens and button names on Cloudflare change from time to time. If something is named differently,
+look for the same idea: create a Worker from a GitHub repository, with a root directory.
+
+## Step 3: Choose the panel password (2 min)
+
+1. **Workers & Pages → xaubot → Settings → Variables and Secrets → Add**.
+2. **Type:** Secret. **Variable name:** `PANEL_PASSWORD`. **Value:** a new password of at least 12
+   characters, for example four random words. **Not** your OANDA password. Anyone with the bot's address sees
+   its login page, and this password is what protects it.
+3. Tap **Deploy** (or **Save**).
+
+## Step 4: Open the panel and start the bot (3 min)
+
+1. Open your Worker's address in Safari and log in with the `PANEL_PASSWORD`.
+2. **Add it to your home screen:** Share → *Add to Home Screen*. It then opens like an app.
+3. Under **Connect your OANDA account**:
+   - **API token:** paste the token from step 1.
+   - **Account ID:** leave it empty. If your token has several accounts, the panel lists them and asks you to
+     copy one in.
+   - **Mode:** Demo. **Instrument:** `XAU_USD`.
+4. Tap **Start bot**. It checks the token with OANDA (a few seconds) and then shows **Running**.
+
+That's it. The bot checks for a signal at the start of every minute. You can close Safari.
+
+Just after the first deploy, Cloudflare can take **up to 15 minutes** to start the minute timer. Until then
+the panel may say **Not responding**.
+
+---
+
+## Using it
+
+- **Dashboard:** equity, today's result, the daily-loss and drawdown meters, the open trade with its stop,
+  target and time-exit countdown, the last 10 trades, and the market (price, spread, bot clock). While the
+  panel is open the numbers refresh every 5 seconds; the bot itself acts once a minute.
+- **Controls:** **Pause new trades** / **Resume**, **Close position now**, **Reset drawdown halt** (type
+  RESET), **Stop bot** (optionally closing the open trade).
+- **Change settings or account:** edit and tap **Apply settings**. Leave the token empty to keep the saved
+  one.
+- **Logs:** *Bot messages* (signals, orders, skips and why), *Panel* (starts, stops, commands) and *OANDA*
+  (connection errors).
+- **Updates:** when new code lands on the branch, Cloudflare rebuilds and the bot carries on with its saved
+  state.
+
+## How it trades
+
+The same rules as the EA (main [README](../README.md)):
+- **Direction:** EMA20 vs EMA50 on the last completed M5 candle.
+- **Entry:** when the M1 candle that just closed closed above the high (buy) or below the low (sell) of the
+  10 candles before it.
+- **Exits:** stop at 1× ATR(14) of M1, target at 1.5× the stop, time exit after 10 minutes. The stop and
+  target are sent with the order and sit at OANDA, so they work even if Cloudflare has a problem.
+- **Sizing:** 0.25% of equity per trade, counting the stop, estimated slippage (0.05 per side) and the
+  commission setting. Units are rounded down; the trade is skipped if the minimum size is too risky; the size
+  is cut to fit 90% of the free margin. If the price moves more than 0.30 before the fill, OANDA cancels the
+  order.
+- **Limits:**
+  - 1% daily loss: close the trade and pause until the next trading day (17:00 New York)
+  - 6% drop from peak: close the trade and halt until you reset it
+  - one position on the instrument at a time; no martingale, grids or adding to losers
+- **Live trading** needs **Real money**, the typed phrase, and a token made for a live account. Risk is
+  capped at 2% per trade.
+
+Where it differs from the EA in MT5:
+- **Entry timing:** the EA enters on the first tick after a candle closes. Here, Cloudflare's minute timer
+  runs at the start of each minute, normally within a few seconds. If it runs more than 20 seconds late, that
+  minute's signal is skipped (the log says so).
+- **Time exit:** a one-off timer fires at exactly 10 minutes; the minute timer is the backup.
+- **Units, not lots:** OANDA trades gold in units of 1 ounce. One MT5 lot is 100 ounces.
+- **Costs:** OANDA's standard pricing has no commission (the setting defaults to 0); the cost is in the
+  spread. Gold's spread at OANDA can be wider than the 0.35 maximum, and then the bot skips the signal (the log
+  shows "spread … > max"). Raising the maximum gives more trades but each costs more, and a scalper is very
+  sensitive to that.
+- **Bot clock:** the trading hours use New York time + 7 hours, the server clock most MT5 gold brokers use.
+  The default 09:00–21:00 is 02:00–14:00 in New York.
+- **Candles:** OANDA's bid candles, like MT5's charts.
+- **No backtest** here. To test the rules, backtest the EA in MT5 or run this on demo for a few weeks.
+
+## Why it stays free
+
+Cloudflare's free plan limits, from Cloudflare's docs, and what this bot uses:
+
+| Free plan limit | This bot |
+|---|---|
+| 100,000 requests a day | 1,440 for the minute timer, plus about 720 an hour while the panel is open on screen |
+| Durable Objects: 100,000 requests and 13,000 GB-s a day | the same requests; each minute check takes a few seconds (about 200–600 GB-s a day) |
+| Durable Objects SQLite: 100,000 rows written a day | about one per minute check |
+| 10 ms CPU per request | about 0.1–2.5 ms per minute check (measured) |
+| 5 cron triggers per account | 1 |
+| Workers Builds: 3,000 build minutes a month | about 1 minute per update |
+
+On the free plan Cloudflare doesn't charge you. If a daily limit were ever hit, that kind of operation stops
+until 00:00 UTC. An open trade is still protected by its stop and target at OANDA, but the time exit would be
+late. OANDA's demo and API are free.
+
+## Problems
+
+| What you see | What to do |
+|---|---|
+| Login page says **Setup isn't finished** | Add the `PANEL_PASSWORD` secret (step 3), at least 12 characters. |
+| Build failed: Worker name doesn't match | The project name must be `xaubot`. |
+| Build failed: no wrangler configuration found | Check the root directory: `mt5/xau_breakout_scalper/worker`. |
+| **OANDA refused the token** | Make the token while logged in to the **demo** account, copy all of it, and paste it again. A token from the live area only works with Real money, and the other way round. |
+| **Account … can't trade XAU_USD** | OANDA doesn't offer gold to everyone; US residents can't trade it there. The bot is built for gold, so this free route doesn't work for you. Tell me and we'll look at other options. |
+| **Your token has 2 accounts** | Copy one of the listed IDs into Account ID. |
+| **Not responding** | Right after setup, wait 15 minutes. Otherwise check Cloudflare → xaubot → Settings → **Triggers**: it should list the cron `* * * * *`. Logs are under **Observability**. |
+| Many "Skip … spread … > max" | OANDA's spread is wider than your maximum. See *Costs* above before raising it. |
+| **Order failed: …** | The reason comes from OANDA (for example INSUFFICIENT_MARGIN, MARKET_HALTED or BOUNDS_VIOLATION). |
+| Forgot the panel password | Change `PANEL_PASSWORD` in Cloudflare. Every phone is logged out, and the saved OANDA token can no longer be decrypted, so the bot stops. Log in, paste a token (make a new one at OANDA if needed) and start again. |
+| "Too many wrong passwords" | Login locks for 15 minutes after 5 wrong tries. The bot keeps trading meanwhile. |
+
+## Security
+
+| What | Where it lives | Protection |
+|---|---|---|
+| Panel password | Cloudflare secret `PANEL_PASSWORD` | Only you set it. 5 wrong tries lock login for 15 min. Changing it logs out every phone. |
+| OANDA token | Your bot's storage at Cloudflare | Pasted once into your panel over HTTPS. Stored encrypted (AES-256-GCM) with a key derived from `PANEL_PASSWORD`, which Cloudflare keeps separately as a secret. Never shown again or logged. *Delete saved token* removes it; you can also revoke it at OANDA at any time. |
+| Phone ↔ panel | HTTPS (workers.dev) | Session cookie is HttpOnly, Secure, SameSite=Strict, 12 h. Every action needs an anti-forgery token. Strict Content-Security-Policy and HSTS. |
+
+Whoever controls your Cloudflare or GitHub account can change the bot's code and so use your token. Turn on
+two-step login for Cloudflare, GitHub and OANDA. **Never paste a password or token into a chat, including
+with me.**
+
+## Going live (later, optional)
+
+Only after a few weeks on demo look good. Open and fund an OANDA live account, generate a token in the
+**live** area, then in *Change settings or account* choose **Real money**, paste the live token and type the
+phrase. The panel then shows a red **REAL MONEY** banner.
+
+## For developers
+
+- Code: `src/strategy.js` (the EA's rules, pure functions), `src/engine.js` (one minute tick),
+  `src/oanda.js` (OANDA v20 REST client), `src/core.js` (login, connect, commands, timers),
+  `src/auth.js` (sessions, token encryption), `src/bot.js` (the Durable Object), `src/index.js` (the Worker:
+  panel files, API, cron). The panel is in `public/`.
+- Tests (from this folder, Node 20+): `npm install`, then
+  - `npm test`: 30 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
+    clock
+  - `npm run e2e`: starts the fake OANDA and `wrangler dev` (Cloudflare's runtime) and drives the panel API and
+    the minute timer; checks an entry, the panel close and the alarm-based time exit. Takes about 3 minutes.
+- `OANDA_TEST_URL` points the bot at a test server. Never set it on Cloudflare: the token would be sent there.
+  The panel shows a banner whenever it is set.

@@ -1,7 +1,8 @@
 # Set up XauBot with only your phone
 
-> **Want it free?** Use **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the same EA in MT5 on Oracle Cloud's
-> free server, set up from your phone.
+> **Want it free?** With no card at all: **[../worker/SETUP.md](../worker/SETUP.md)** (the same rules on Cloudflare's
+> free plan, trading an OANDA demo account; not MT5). Or **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**: the
+> same EA in MT5 on Oracle Cloud's free server (needs a card for the identity check).
 >
 > **Don't want to manage a Windows server at all?** Use **[../cloud/CLOUD_SETUP.md](../cloud/CLOUD_SETUP.md)**
 > instead. The bot runs on Render and trades through MetaApi's cloud MT5 terminal, all set up in your phone's

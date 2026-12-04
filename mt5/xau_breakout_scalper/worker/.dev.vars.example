@@ -1,0 +1,3 @@
+# Secret for the Worker. On Cloudflare: Worker -> Settings -> Variables and Secrets -> add a Secret.
+# A password for the phone panel, at least 12 characters (for example four random words).
+PANEL_PASSWORD=

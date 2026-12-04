@@ -1,0 +1,15 @@
+{
+  "name": "xaubot-worker",
+  "private": true,
+  "type": "module",
+  "description": "XauBot on Cloudflare Workers (free plan) trading an OANDA account",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "wrangler dev",
+    "e2e": "node test/e2e_wrangler.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

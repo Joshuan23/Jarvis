@@ -7,7 +7,9 @@ close its trade and watch equity, risk limits and recent trades.
 
 *Screenshots are from simulation mode: random prices, no broker.*
 
-> **No Windows computer? Only a phone?** Three options:
+> **No Windows computer? Only a phone?** Four options:
+> - **Fully free, no card:** **[../worker/SETUP.md](../worker/SETUP.md)**. The same rules on Cloudflare's free plan,
+>   trading an OANDA demo account through OANDA's free API, set up from an iPhone. Not MT5 and not your current broker.
 > - **Free:** **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**. The real EA runs in MT5 on Oracle Cloud's free
 >   server (or Google Cloud's), set up from your phone's browser and reached through Tailscale. $0 a month on Oracle;
 >   needs a card for the cloud's identity check.
