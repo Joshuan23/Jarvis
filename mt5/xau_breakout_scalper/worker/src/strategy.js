@@ -100,18 +100,29 @@ export function atrLast(bars, period) {
 
 /** Trend from the last COMPLETED M5 candle, as in EvaluateSignal(): the M5 bar containing
  *  (newBar - 5 min), which must have closed by newBar. Returns {trend, fast, slow, bar}. */
-export function trendAt(m5, newBar) {
-  const target = newBar - TREND_MINUTES * MIN;
+export function trendAt(m5, newBar, minutes = TREND_MINUTES) {
+  const target = newBar - minutes * MIN;
   let idx = -1;
   for (let i = m5.length - 1; i >= 0; i--) {     // iBarShift(exact=false)
     if (m5[i].t <= target) { idx = i; break; }
   }
-  if (idx < 0 || m5[idx].t + TREND_MINUTES * MIN > newBar) return { trend: 0, fast: null, slow: null, bar: null };
+  if (idx < 0 || m5[idx].t + minutes * MIN > newBar) return { trend: 0, fast: null, slow: null, bar: null };
   const closes = m5.slice(0, idx + 1).map((c) => c.close);
   if (closes.length < SLOW_EMA) return { trend: 0, fast: null, slow: null, bar: m5[idx] };
   const fast = emaValues(closes, FAST_EMA).at(-1);
   const slow = emaValues(closes, SLOW_EMA).at(-1);
   return { trend: fast > slow ? 1 : fast < slow ? -1 : 0, fast, slow, bar: m5[idx] };
+}
+
+/** Hourly strategy: at the open of hour `newHour`, trade in the direction of EMA20 vs EMA50 on the last
+ *  completed H1 candle. Returns {dir, atr} (atr = ATR(14) of H1, for the stop). */
+export function evaluateHourly(h1, newHour, allowLongs, allowShorts) {
+  h1 = h1.filter((c) => c.t + 60 * MIN <= newHour);
+  const atr = atrLast(h1, ATR_PERIOD);
+  const { trend } = trendAt(h1, newHour, 60);
+  if (trend > 0 && allowLongs) return { dir: 1, atr };
+  if (trend < 0 && allowShorts) return { dir: -1, atr };
+  return { dir: 0, atr };
 }
 
 /** Signal at the open of `newBar` (right after an M1 candle closed). m1 / m5: candles

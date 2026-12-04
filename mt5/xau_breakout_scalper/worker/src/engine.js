@@ -11,16 +11,20 @@
 import * as S from "./strategy.js";
 import { unixMs } from "./oanda.js";
 
-export const VERSION = "worker-1.0";
+export const VERSION = "worker-1.1";
 export const TAG = "xaubot";                       // tradeClientExtensions.tag of the bot's trades
 export const LIVE_PHRASE = "I ACCEPT LIVE TRADING RISK";
 export const M1_COUNT = 80;                        // >= breakout bars + ATR period + slack
 export const M5_COUNT = 400;                       // EMA50 warm-up: the seed's weight is (49/51)^350 < 1e-6
 export const SIGNAL_LATE_MS = 20_000;              // don't enter if the minute timer ran this late
 export const TIME_EXIT_EARLY_MS = 25_000;          // minute timer: close if the 10 minutes end within 25 s
+export const H1_COUNT = 300;                       // hourly strategy: EMA50 on H1, seed weight (49/51)^250 < 1e-4
+export const HOURLY_LATE_MS = 5 * 60_000;          // hourly strategy: don't enter more than 5 min into the hour
+export const STRATEGIES = { breakout: "Breakout scalper (M1)", hourly: "Hourly take-profit (H1)" };
 
 // Panel setting -> [kind, default, min, max]. Ranges are enforced here, server-side.
 export const SETTINGS = {
+  strategy: ["choice", "breakout", Object.keys(STRATEGIES)],
   symbol: ["symbol", "EUR_USD"],
   risk_percent: ["float", 0.25, 0.01, 2.0],
   session_start: ["time", "09:00"],
@@ -33,6 +37,9 @@ export const SETTINGS = {
   atr_stop_mult: ["float", 1.0, 0.1, 10.0],
   reward_risk: ["float", 1.5, 0.1, 10.0],
   time_exit_minutes: ["int", 10, 0, 1440],
+  hourly_tp_pips: ["float", 5.0, 0.5, 500.0],          // hourly: take profit this many pips from the entry
+  hourly_stop_atr: ["float", 2.0, 0.5, 10.0],          // hourly: stop = this x ATR(14) of H1
+  hourly_max_hours: ["int", 0, 0, 720],                // hourly: close after this many hours (0 = never)
   allow_longs: ["bool", true],
   allow_shorts: ["bool", true],
 };
@@ -48,6 +55,11 @@ export function validateSettings(raw = {}) {
   for (const [key, [kind, def, lo, hi]] of Object.entries(SETTINGS)) {
     let v = raw[key] ?? def;
     if (kind === "bool") { out[key] = !!v; continue; }
+    if (kind === "choice") {
+      if (!lo.includes(v)) throw new InputError(`${label(key)} must be one of: ${lo.join(", ")}`);
+      out[key] = v;
+      continue;
+    }
     if (kind === "symbol") {
       v = String(v).trim().toUpperCase();
       if (!/^[A-Z0-9]{2,10}_[A-Z0-9]{2,10}$/.test(v)) throw new InputError("Instrument must look like EUR_USD");
@@ -66,11 +78,14 @@ export function validateSettings(raw = {}) {
   return out;
 }
 
-/** Settings saved before max_spread ($) became max_spread_pips: convert (gold: $0.01 = 1 pip). */
+/** Saved settings from an older version: max_spread ($) became max_spread_pips (gold: $0.01 = 1 pip), and
+ *  settings added since get their defaults (strategy = breakout, so a running bot keeps doing what it did). */
 export function migrateSettings(s) {
-  if (!s || s.max_spread_pips != null) return s;
+  if (!s) return s;
   const out = { ...s };
-  if (out.max_spread != null) out.max_spread_pips = /^XA[UG]_/.test(out.symbol || "") ? out.max_spread * 100 : DEFAULTS.max_spread_pips;
+  if (out.max_spread_pips == null && out.max_spread != null) {
+    out.max_spread_pips = /^XA[UG]_/.test(out.symbol || "") ? out.max_spread * 100 : DEFAULTS.max_spread_pips;
+  }
   delete out.max_spread;
   return validateSettings(out);
 }
@@ -107,6 +122,9 @@ export class Engine {
   }
 
   get s() { return this.st.settings; }
+  get hourly() { return this.st.settings.strategy === "hourly"; }
+  /** Time exit in minutes for the active strategy (0 = none). */
+  exitMinutes() { return this.hourly ? this.s.hourly_max_hours * 60 : this.s.time_exit_minutes; }
   get sym() { return this.st.settings.symbol; }
   server() { return S.toServer(this.now()); }
 
@@ -250,9 +268,9 @@ export class Engine {
     } catch (e) { this.apiNote(`Refresh after close failed: ${errText(e)}`); }
   }
 
-  /** Time exit after time_exit_minutes (closes up to `earlyMs` before, to meet a minute tick). */
+  /** Time exit after exitMinutes() (closes up to `earlyMs` before, to meet a minute tick). */
   async manageTrades(earlyMs) {
-    const tmin = this.s.time_exit_minutes;
+    const tmin = this.exitMinutes();
     if (tmin <= 0) return;
     let closed = 0;
     for (const t of this.myTrades()) {
@@ -264,7 +282,7 @@ export class Engine {
         closed++;
         this.st.counters.time_exits++;
         if (info) info.closing = "Time";
-        this.note(`Time exit: closed #${t.id} after ${tmin} min`);
+        this.note(`Time exit: closed #${t.id} after ${tmin % 60 === 0 && tmin >= 60 ? `${tmin / 60} h` : `${tmin} min`}`);
       } catch (e) {
         if (e.status === 404) continue;
         this.note(`Time exit close #${t.id} failed: ${errText(e)}`);
@@ -275,7 +293,7 @@ export class Engine {
 
   /** Milliseconds until the next time exit of an open bot trade, or null. */
   nextTimeExitMs() {
-    const tmin = this.s.time_exit_minutes;
+    const tmin = this.exitMinutes();
     if (tmin <= 0) return null;
     const due = this.myTrades().map((t) => (this.st.trades[t.id] ? this.st.trades[t.id].openMs : unixMs(t.openTime))
       + tmin * S.MIN);
@@ -284,24 +302,48 @@ export class Engine {
 
   // ------------------------------------------------------------------ entries
   async checkEntry() {
-    const bar = S.floorMinutes(this.now(), 1);
-    if (bar <= this.st.lastSignalBar) return;            // this minute was already evaluated
+    const hourly = this.hourly;
+    const bar = S.floorMinutes(this.now(), hourly ? 60 : 1);
+    if (bar <= this.st.lastSignalBar) return;            // this minute (hour) was already evaluated
     this.st.lastSignalBar = bar;
     const r = this.st.risk;
     if (r.halted_dd || r.daily_paused || r.remote_paused) return;
     if (!S.inSession(this.server(), this.s.session_start, this.s.session_end)) return;
-    if (this.hasExposure()) return;
+    if (this.hasExposure()) {
+      if (hourly) this.note(`Hourly: still in trade #${this.myTrades().map((t) => t.id).join(", #") || "?"}, no new trade`);
+      return;
+    }
     if (!this.mem.price || !this.mem.price.tradeable) return;    // market closed (weekend, daily break)
-    const { dir, atr } = await this.evaluate(bar);
+    const late = this.now() - bar;
+    if (hourly && late > HOURLY_LATE_MS) {
+      this.st.counters.skip_late++;
+      this.note(`Hourly: skipped this hour, the timer ran ${Math.round(late / 60_000)} min after the hour started`);
+      return;
+    }
+    const { dir, atr } = hourly ? await this.evaluateHourly(bar) : await this.evaluate(bar);
     if (!dir) return;
     this.st.counters.signals++;
-    const late = this.now() - bar;
-    if (late > SIGNAL_LATE_MS) {
+    if (!hourly && late > SIGNAL_LATE_MS) {
       this.st.counters.skip_late++;
       this.note(`Skip ${dir > 0 ? "BUY" : "SELL"} signal: the timer ran ${Math.round(late / 1000)} s after the candle closed`);
       return;
     }
     await this.executeEntry(dir, atr);
+  }
+
+  async evaluateHourly(hour) {
+    const m = this.mem, key = `${this.sym}:${hour}`;
+    if (m.h1Key !== key) {
+      m.h1 = await this.completed("H1", H1_COUNT, hour, 60);
+      for (let i = 0; i < 2 && (!m.h1.length || m.h1.at(-1).t < hour - 60 * S.MIN); i++) {
+        await this.sleep(this.retryMs);            // the hour that just closed can take a moment to appear
+        m.h1 = await this.completed("H1", H1_COUNT, hour, 60);
+      }
+      m.h1Key = key;
+    }
+    const r = S.evaluateHourly(m.h1, hour, this.s.allow_longs, this.s.allow_shorts);
+    if (!r.dir) this.note(`Hourly: no trade this hour (${S.trendAt(m.h1, hour, 60).trend === 0 ? "no clear trend" : "trend direction not allowed"})`);
+    return r;
   }
 
   async completed(gran, count, before, minutes) {
@@ -350,14 +392,14 @@ export class Engine {
     if (!(atr > 0)) return;
     const digits = +spec.displayPrecision;
     const tick = S.pow10(-digits);
-    const dist = s.atr_stop_mult * atr;
+    const dist = (this.hourly ? s.hourly_stop_atr : s.atr_stop_mult) * atr;
     if (dist < spread + tick) {
       this.st.counters.skip_stops++;
       this.note(`Skip ${side} signal: stop distance ${pips(dist)} is inside the spread`);
       return;
     }
     const entry = dir > 0 ? ask : bid;
-    const [sl, tp] = S.stopsFor(dir, entry, dist, s.reward_risk, tick, digits);
+    const [sl, tp] = this.targets(dir, entry, dist, tick, digits);
     const unitDigits = +spec.tradeUnitsPrecision || 0;
     const vstep = S.pow10(-unitDigits);
     const sm = this.mem.summary;
@@ -381,7 +423,7 @@ export class Engine {
       opened = await this.api.marketOrder({
         instrument: this.sym, units: (dir * size.units).toFixed(unitDigits), sl: sl.toFixed(digits),
         tp: tp.toFixed(digits), priceBound: bound.toFixed(digits), tag: TAG,
-        comment: `XBS ${dir > 0 ? "L" : "S"} ${atr.toFixed(digits)}`,
+        comment: `${this.hourly ? "XBH" : "XBS"} ${dir > 0 ? "L" : "S"} ${atr.toFixed(digits)}`,
       });
     } catch (e) {
       this.st.counters.order_failures++;
@@ -398,15 +440,23 @@ export class Engine {
     this.st.trades[opened.tradeID] = info;
     this.note(`Opened ${side} ${units} units @ ${fill.toFixed(digits)}, SL ${sl.toFixed(digits)}, TP ${tp.toFixed(digits)}`);
     await this.reanchor(info, dist, tick, digits);
-    if (this.onTradeOpened && s.time_exit_minutes > 0) {
-      try { await this.onTradeOpened(openMs + s.time_exit_minutes * S.MIN); } catch (e) { this.apiNote(`Exit timer: ${errText(e)}`); }
+    if (this.onTradeOpened && this.exitMinutes() > 0) {
+      try { await this.onTradeOpened(openMs + this.exitMinutes() * S.MIN); } catch (e) { this.apiNote(`Exit timer: ${errText(e)}`); }
     }
     try { await this.refreshAccount(); } catch { /* the next tick refreshes */ }
   }
 
   /** ReanchorToFill(): keep the planned stop distance from the actual fill price. */
+  /** [stop, target]: breakout = target at reward_risk x the stop; hourly = target hourly_tp_pips from the entry. */
+  targets(dir, entry, dist, tick, digits) {
+    const [sl, tp] = S.stopsFor(dir, entry, dist, this.s.reward_risk, tick, digits);
+    if (!this.hourly) return [sl, tp];
+    const pip = S.instrumentProfile(this.mem.spec).pip;
+    return [sl, S.roundToTick(entry + dir * this.s.hourly_tp_pips * pip, tick, digits)];
+  }
+
   async reanchor(info, dist, tick, digits) {
-    const [wantSl, wantTp] = S.stopsFor(info.dir, info.entry, dist, this.s.reward_risk, tick, digits);
+    const [wantSl, wantTp] = this.targets(info.dir, info.entry, dist, tick, digits);
     if (Math.abs(wantSl - info.sl) < tick * 0.5) return;
     const [bid, ask] = this.bidAsk();
     const ok = info.dir > 0 ? wantSl < bid && wantTp > bid : wantSl > ask && wantTp < ask;
@@ -456,7 +506,7 @@ export class Engine {
     if (mine.length) {
       const t = mine[0], info = st.trades[t.id] || {};
       const openMs = info.openMs || unixMs(t.openTime);
-      const tmin = s.time_exit_minutes;
+      const tmin = this.exitMinutes();
       position = {
         ticket: t.id, dir: +t.currentUnits > 0 ? 1 : -1, volume: Math.abs(+t.currentUnits),
         price_open: +t.price, sl: +((t.stopLossOrder || {}).price || info.sl || 0),
@@ -477,7 +527,7 @@ export class Engine {
       login: st.accountId, server: st.env === "live" ? "OANDA live" : "OANDA practice", company: "OANDA",
       trade_mode: st.env === "live" ? "real" : "demo", currency: sm.currency,
       balance: round(sm.balance), equity: round(sm.NAV), margin: round(sm.marginUsed),
-      free_margin: round(sm.marginAvailable), symbol: s.symbol,
+      free_margin: round(sm.marginAvailable), symbol: s.symbol, strategy: s.strategy, strategy_name: STRATEGIES[s.strategy],
       bid: bid ? round(bid, digits) : null, ask: ask ? round(ask, digits) : null,
       spread: bid && ask ? round(ask - bid, digits) : null, max_spread_pips: s.max_spread_pips,
       spread_pips: bid && ask && m.spec ? round((ask - bid) / S.instrumentProfile(m.spec).pip, 1) : null,

@@ -3,9 +3,9 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const SETTING_KEYS = ["symbol", "risk_percent", "session_start", "session_end", "max_spread_pips", "commission_per_lot",
-  "daily_loss_percent", "peak_dd_percent", "breakout_bars", "atr_stop_mult", "reward_risk", "time_exit_minutes",
-  "allow_longs", "allow_shorts"];
+const SETTING_KEYS = ["strategy", "symbol", "risk_percent", "session_start", "session_end", "max_spread_pips",
+  "commission_per_lot", "daily_loss_percent", "peak_dd_percent", "breakout_bars", "atr_stop_mult", "reward_risk",
+  "time_exit_minutes", "hourly_tp_pips", "hourly_stop_atr", "hourly_max_hours", "allow_longs", "allow_shorts"];
 
 let csrf = null;
 let pollTimer = null;
@@ -229,6 +229,7 @@ function renderMarket(v, st) {
   const kv = $("market");
   kv.replaceChildren();
   const add = (k, val) => kv.append(el("dt", {}, k), el("dd", {}, val));
+  add("Strategy", st.strategy_name || "–");
   add("Instrument", st.symbol || "–");
   add("Bid / Ask", st.bid != null ? `${st.bid} / ${st.ask}` : "–");
   add("Spread", st.spread_pips != null
@@ -251,7 +252,14 @@ function fillForm(v) {
   }
   document.querySelector(`input[name=mode][value=${v.live ? "live" : "demo"}]`).checked = true;
   syncLive();
+  syncStrategy();
   formFilled = true;
+}
+
+function syncStrategy() {
+  const hourly = $("s-strategy").value === "hourly";
+  $("hourly-box").hidden = !hourly;
+  $("breakout-box").hidden = hourly;
 }
 
 function syncLive() {
@@ -285,7 +293,9 @@ async function onConnect(ev) {
     await call("POST", "/api/connect", body);
     $("f-token").value = "";
     $("f-phrase").value = "";
-    toast(view && view.running ? "Settings applied" : "Bot started. It checks for a signal every minute.");
+    toast(view && view.running ? "Settings applied" : body.settings.strategy === "hourly"
+      ? "Bot started. It opens a trade at the start of each hour in the trading hours."
+      : "Bot started. It checks for a signal every minute.");
     $("connect-card").open = false;
     $("connect-card").dataset.touched = "1";
     formFilled = false;
@@ -347,6 +357,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   $("connect-form").addEventListener("submit", onConnect);
   document.querySelectorAll("input[name=mode]").forEach((r) => r.addEventListener("change", syncLive));
+  $("s-strategy").addEventListener("change", syncStrategy);
   $("connect-card").addEventListener("toggle", () => { $("connect-card").dataset.touched = "1"; });
 
   $("btn-pause").addEventListener("click", () => sendCommand("pause"));

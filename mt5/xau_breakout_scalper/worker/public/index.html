@@ -13,8 +13,8 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/style.css?v=2">
-  <script src="/static/app.js?v=2" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=3">
+  <script src="/static/app.js?v=3" defer></script>
 </head>
 <body>
   <!-- ============================================================ login -->
@@ -139,8 +139,25 @@
           <p class="muted small">Instrument as OANDA writes it: EUR_USD, GBP_USD, USD_JPY… (gold: XAU_USD with max spread 35, not offered to US residents). A lot is 100,000 units of a currency pair, or 100 oz of gold. Bot clock = New York time + 7 hours, the clock most MT5 brokers use. 09:00–21:00 on it is 02:00–14:00 in New York.</p>
         </fieldset>
 
-        <details class="sub">
-          <summary>Strategy settings</summary>
+        <fieldset>
+          <legend>Strategy</legend>
+          <label for="s-strategy">How it trades</label>
+          <select id="s-strategy">
+            <option value="breakout">Breakout scalper (1-minute candles)</option>
+            <option value="hourly">Hourly take-profit</option>
+          </select>
+          <div id="hourly-box">
+            <div class="grid2">
+              <div><label for="s-hourly_tp_pips">Take profit (pips)</label><input id="s-hourly_tp_pips" type="number" step="0.5" min="0.5" max="500" inputmode="decimal"></div>
+              <div><label for="s-hourly_stop_atr">Stop (× hourly ATR)</label><input id="s-hourly_stop_atr" type="number" step="0.1" min="0.5" max="10" inputmode="decimal"></div>
+              <div><label for="s-hourly_max_hours">Close after (hours, 0 = never)</label><input id="s-hourly_max_hours" type="number" step="1" min="0" max="720" inputmode="numeric"></div>
+            </div>
+            <p class="muted small">At the start of every hour in the trading hours, if no trade is open, it buys when the 1-hour trend is up and sells when it is down (EMA20 vs EMA50 on 1-hour candles). OANDA closes the trade as soon as it is this many pips in profit, or at the stop. One trade at a time.</p>
+          </div>
+        </fieldset>
+
+        <details class="sub" id="breakout-box">
+          <summary>Breakout scalper settings</summary>
           <div class="grid2">
             <div><label for="s-breakout_bars">Breakout candles</label><input id="s-breakout_bars" type="number" step="1" min="1" max="100" inputmode="numeric"></div>
             <div><label for="s-atr_stop_mult">Stop (× ATR)</label><input id="s-atr_stop_mult" type="number" step="0.05" min="0.1" max="10" inputmode="decimal"></div>

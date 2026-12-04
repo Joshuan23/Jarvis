@@ -118,9 +118,9 @@ th.num, td.num { text-align: right; }
 fieldset { border: 0; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 legend { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .5px; }
 label { font-size: 14px; color: var(--ink); }
-input:not([type=checkbox]):not([type=radio]) { font: inherit; font-size: 16px; color: var(--ink); background: var(--page); border: 1px solid var(--axis);
+select, input:not([type=checkbox]):not([type=radio]) { font: inherit; font-size: 16px; color: var(--ink); background: var(--page); border: 1px solid var(--axis);
   border-radius: 10px; padding: 11px 12px; width: 100%; min-height: 46px; }
-input:focus-visible, .btn:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select:focus-visible, input:focus-visible, .btn:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .check { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
 .check input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

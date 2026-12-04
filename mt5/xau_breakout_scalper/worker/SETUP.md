@@ -119,9 +119,17 @@ the panel may say **Not responding**.
 - **Updates:** when new code lands on the branch, Cloudflare rebuilds and the bot carries on with its saved
   state.
 
+## Two strategies
+
+Pick one under **Strategy → How it trades** in the panel. One runs at a time.
+
+- **Breakout scalper** (the default): the EA's rules on 1-minute candles, described in
+  [How it trades](#how-it-trades).
+- **Hourly take-profit:** see [below](#hourly-take-profit).
+
 ## How it trades
 
-The same rules as the EA (main [README](../README.md)):
+The breakout scalper uses the same rules as the EA (main [README](../README.md)):
 - **Direction:** EMA20 vs EMA50 on the last completed M5 candle.
 - **Entry:** when the M1 candle that just closed closed above the high (buy) or below the low (sell) of the
   10 candles before it.
@@ -155,6 +163,32 @@ Where it differs from the EA in MT5:
   The default 09:00–21:00 is 02:00–14:00 in New York.
 - **Candles:** OANDA's bid candles, like MT5's charts.
 - **No backtest** here. To test the rules, backtest the EA in MT5 or run this on demo for a few weeks.
+
+## Hourly take-profit
+
+- **When:** at the start of every hour inside the trading hours (09:00–21:00 on the bot clock by default), if
+  no trade is open. If the minute timer runs more than 5 minutes into the hour, that hour is skipped.
+- **Direction:** buy if the 1-hour trend is up, sell if it is down (EMA20 vs EMA50 on the last completed
+  1-hour candle). The **Allow buys / Allow sells** boxes still apply.
+- **Take profit:** OANDA closes the trade as soon as it is **Take profit (pips)** in profit (default 5 pips).
+  This is an order at OANDA, so it fills the moment the price gets there, not at the next minute check.
+- **Stop:** **Stop (× hourly ATR)** times the average 1-hour range (default 2×, often 15–30 pips on
+  EUR/USD). Every trade has a stop; the size is set so that hitting it loses 0.25% of equity.
+- **Close after (hours):** optional time limit; 0 (the default) keeps the trade until it hits the take profit
+  or the stop.
+- **One trade at a time:** while a trade is open, no new one opens (the log says "still in trade"). That
+  keeps the risk at 0.25%: no stacking, no averaging down.
+- The daily loss limit, the drawdown halt, the spread limit and Pause work as for the scalper.
+
+**What to expect.** A small take profit with a wider stop wins often but loses big:
+- With a 5-pip target, a 20-pip stop and a 1.2-pip spread, a trade whose direction were a coin flip would win
+  about 3 times in 4. Each loss, though, costs as much as 4 wins.
+- On average such a trade loses about the spread, 1.2 pips. It only makes money if the trend rule really
+  predicts the next move, and that is unverified.
+- A long run of wins says little: one stop can take back a week of them. Judge it by the total after a few
+  weeks on demo, not the win rate.
+- Trades kept past 17:00 New York pay (or earn) OANDA's overnight financing. A trade left open over the
+  weekend can jump past its stop when the market reopens. **Close after** limits both.
 
 ## Currency pairs
 
@@ -234,8 +268,8 @@ phrase. The panel then shows a red **REAL MONEY** banner.
   `src/auth.js` (sessions, token encryption), `src/bot.js` (the Durable Object), `src/index.js` (the Worker:
   panel files, API, cron). The panel is in `public/`.
 - Tests (from this folder, Node 20+): `npm install`, then
-  - `npm test`: 34 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
-    clock, for gold, EUR/USD and USD/JPY
+  - `npm test`: 38 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
+    clock, for gold, EUR/USD and USD/JPY and both strategies
   - `npm run e2e`: starts the fake OANDA and `wrangler dev` (Cloudflare's runtime) and drives the panel API and
     the minute timer; checks an entry, the panel close and the alarm-based time exit. Takes about 3 minutes.
 - `OANDA_TEST_URL` points the bot at a test server. Never set it on Cloudflare: the token would be sent there.

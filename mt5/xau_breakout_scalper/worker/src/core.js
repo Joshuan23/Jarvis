@@ -5,7 +5,7 @@
 // "login_fails". Everything trading-related runs under one lock, so the minute timer, the
 // exit timer and panel commands never act on the account at the same time.
 
-import { Engine, InputError, newState, push, validateSettings, migrateSettings, zeroCounters, DEFAULTS, LIVE_PHRASE, COMMANDS,
+import { Engine, InputError, newState, push, validateSettings, migrateSettings, zeroCounters, DEFAULTS, LIVE_PHRASE, COMMANDS, STRATEGIES,
   VERSION } from "./engine.js";
 import { Oanda, PRACTICE_URL, LIVE_URL } from "./oanda.js";
 import * as A from "./auth.js";
@@ -322,7 +322,7 @@ export class BotCore {
         st.lastSignalBar = S.floorMinutes(this.now(), 1);   // don't act on a candle that closed before the start
         st.startedMs = this.now();
         st.lastTickMs = 0;
-        eng.note(`Started ${VERSION}, risk ${settings.risk_percent.toFixed(2)}%/trade, ${settings.symbol}`);
+        eng.note(`Started ${VERSION}, ${STRATEGIES[settings.strategy]}, risk ${settings.risk_percent.toFixed(2)}%/trade, ${settings.symbol}`);
       } else eng.note("Settings updated");
       eng.note(`Connected to ${live ? "REAL-MONEY" : "demo"} account ${accountId} (${summary.currency}) at OANDA`);
       if (live) eng.note("LIVE TRADING ENABLED: real money at risk.");

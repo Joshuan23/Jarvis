@@ -35,6 +35,7 @@ export class FakeOanda {
     this.tradeable = true;
     this.m1 = [];             // [{t, open, high, low, close}] bid candles, any order
     this.m5 = [];
+    this.h1 = [];
     this.candleSource = null; // optional (granularity, nowMs) => candles, for live end-to-end runs
     this.trades = new Map();
     this.nextId = 100;
@@ -91,9 +92,9 @@ export class FakeOanda {
   }
 
   candles(gran, count) {
-    const dur = gran === "M5" ? 5 * MIN : MIN;
+    const dur = gran === "H1" ? 60 * MIN : gran === "M5" ? 5 * MIN : MIN;
     const now = this.now();
-    const src = this.candleSource ? this.candleSource(gran, now) : gran === "M5" ? this.m5 : this.m1;
+    const src = this.candleSource ? this.candleSource(gran, now) : gran === "H1" ? this.h1 : gran === "M5" ? this.m5 : this.m1;
     const list = src.filter((c) => c.t <= now).sort((a, b) => a.t - b.t).slice(-count);
     const d = this.spec.displayPrecision;
     return list.map((c) => ({ time: unix(c.t), volume: 10, complete: c.t + dur <= now,

@@ -546,3 +546,128 @@ test("settings saved before pips: gold's $ spread converts, other instruments ge
   assert.equal(h.fake.orders.length, 1);
   assert.equal((await h.state()).status.max_spread_pips, 35);
 });
+
+// ------------------------------------------------------------------ hourly take-profit strategy
+const HOUR = 60 * MIN;
+const HOURLY = { strategy: "hourly" };
+
+/** 300 completed H1 candles before `hour`, trending up (dir 1) or down (-1), each 10.37 pips high-low. */
+function hourlyCandles(h, hour, dir = 1) {
+  const range = 0.001037, base = 1.08;
+  h.fake.h1 = Array.from({ length: 300 }, (_, i) => {
+    const px = base - dir * (299 - i) * 0.00005;
+    return { t: hour - (300 - i) * HOUR, open: px, high: px + range / 2, low: px - range / 2, close: px };
+  });
+}
+
+function hourlyHarness(settings = {}) {
+  return new Harness({ fake: { symbol: "EUR_USD", bid: 1.08016, ask: 1.08028 }, scale: { base: 1.08, k: 0.0002 },
+    settings: { ...HOURLY, ...settings } });
+}
+
+/** Move the clock to `seconds` past the next full hour, with H1 candles up to it. */
+function nextHour(h, seconds = 5, dir = 1) {
+  const hour = Math.floor(h.clock / HOUR) * HOUR + HOUR;
+  h.clock = hour + seconds * 1000;
+  hourlyCandles(h, hour, dir);
+  return hour;
+}
+
+test("hourly: one trade at the top of the hour, in the H1 trend, with OANDA's take profit a few pips away", async () => {
+  const h = hourlyHarness();
+  await h.started();
+  // later minutes of the start hour: nothing
+  h.clock += 5 * MIN;
+  hourlyCandles(h, Math.floor(h.clock / HOUR) * HOUR);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 0);
+
+  const hour = nextHour(h, 5, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  const o = h.fake.orders[0];
+  assert.equal(+o.units > 0, true, "buy in an uptrend");
+  // ATR(14) of H1 = 0.001037; stop 2 x ATR = 0.002074 below the ask 1.08028 -> 1.078206, rounded away -> 1.07820
+  assert.equal(o.stopLossOnFill.price, "1.07820");
+  assert.equal(o.takeProfitOnFill.price, "1.08078");    // +5 pips: OANDA closes it the moment it gets there
+  assert.equal(o.priceBound, "1.08048");
+  assert.equal(o.units, "117924");                      // 250 / (0.00208 stop + 0.00004 slippage)
+  assert.equal(o.tradeClientExtensions.comment.startsWith("XBH L"), true);
+  let v = await h.state();
+  assert.equal(v.status.strategy, "hourly");
+  assert.equal(v.status.position.seconds_to_time_exit, -1, "no time exit by default");
+  assert.equal(h.storage.alarm, null);
+
+  // the rest of the hour, and the next hour while the trade is still open: no new trade
+  h.clock = hour + 30 * MIN;
+  await h.core.tick();
+  nextHour(h, 5, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  v = await h.state();
+  assert.match(v.status.messages.at(-1), /still in trade/);
+
+  // take profit hit at OANDA; the next hour opens a new trade
+  h.fake.hitTarget([...h.fake.trades.keys()][0]);
+  h.clock += 10 * MIN;
+  await h.core.tick();
+  v = await h.state();
+  assert.equal(v.status.recent_trades[0].exit, "TP");
+  assert.equal(v.status.recent_trades[0].net, 58.96);  // +0.0005 x 117,924 units
+  nextHour(h, 5, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 2);
+});
+
+test("hourly: sells in a downtrend, skips a late hour, respects allow_shorts", async () => {
+  const h = hourlyHarness();
+  await h.started();
+  nextHour(h, 5, -1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  const o = h.fake.orders[0];
+  assert.equal(+o.units < 0, true);
+  assert.equal(o.takeProfitOnFill.price, "1.07966");    // bid 1.08016 - 5 pips
+  assert.equal(o.stopLossOnFill.price, "1.08224");      // 1.08016 + 0.002074, rounded away
+  h.fake.hitStop([...h.fake.trades.keys()][0]);
+
+  nextHour(h, 6 * 60, -1);                             // the timer ran 6 minutes into the hour
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  assert.match((await h.state()).status.messages.at(-1), /skipped this hour.*6 min/);
+
+  const r = await h.req("POST", "/api/connect", { mode: "demo", settings: { ...DEFAULTS, ...HOURLY, allow_shorts: false } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  nextHour(h, 5, -1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  assert.match((await h.state()).status.messages.at(-1), /no trade this hour \(trend direction not allowed\)/);
+});
+
+test("hourly: optional close after N hours, by the exit timer", async () => {
+  const h = hourlyHarness({ hourly_max_hours: 2 });
+  await h.started();
+  const hour = nextHour(h, 5, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  assert.equal(h.storage.alarm, hour + 5000 + 2 * HOUR);
+  assert.equal((await h.state()).status.position.seconds_to_time_exit, 2 * 3600);
+  h.clock = h.storage.alarm;
+  await h.core.alarm();
+  assert.equal(h.fake.open().length, 0);
+  const v = await h.state();
+  assert.equal(v.status.recent_trades[0].exit, "Time");
+  assert.match(v.status.messages.join("\n"), /Time exit: closed #\d+ after 2 h/);
+});
+
+test("hourly settings are checked", async () => {
+  const h = hourlyHarness();
+  await h.login();
+  let r = await h.connect({}, { strategy: "every_second" });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /Strategy must be one of: breakout, hourly/);
+  r = await h.connect({}, { hourly_tp_pips: 0.1 });
+  assert.match(r.data.error, /Hourly tp pips must be between 0.5 and 500/);
+  r = await h.connect({}, { hourly_max_hours: 1.5 });
+  assert.match(r.data.error, /whole number/);
+});
