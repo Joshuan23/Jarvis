@@ -9,8 +9,8 @@ close its trade and watch equity, risk limits and recent trades.
 
 > **No Windows computer? Only a phone?** Three options:
 > - **Free:** **[../linux/FREE_SETUP.md](../linux/FREE_SETUP.md)**. The real EA runs in MT5 on Oracle Cloud's free
->   server, set up from your phone's browser and reached through Tailscale. $0 a month; needs a card for Oracle's
->   identity check.
+>   server (or Google Cloud's), set up from your phone's browser and reached through Tailscale. $0 a month on Oracle;
+>   needs a card for the cloud's identity check.
 > - **No computer at all, paid monthly** (Render + MetaApi): **[../cloud/CLOUD_SETUP.md](../cloud/CLOUD_SETUP.md)**. The
 >   bot runs on Render and trades through MetaApi's cloud MT5 terminal. It runs a Python copy of the EA's rules.
 > - **Windows cloud server:** **[PHONE_SETUP.md](PHONE_SETUP.md)**. You rent a Windows VPS, paste one install

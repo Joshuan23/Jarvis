@@ -1,12 +1,13 @@
 #!/bin/bash
-# XauBot installer for a free Linux cloud server (Oracle Cloud "Always Free", Ubuntu 24.04, AMD x86).
+# XauBot installer for a small Linux cloud server: Ubuntu 24.04 on x86 (AMD/Intel), e.g. Oracle Cloud
+# "Always Free" VM.Standard.E2.1.Micro or Google Cloud e2-micro.
 #
 # Puts MetaTrader 5 (under Wine, MetaQuotes' supported way to run MT5 on Linux), the XauBreakoutScalper
 # EA and the XauBot phone panel on the server, and makes the panel reachable from your phone, privately,
 # through Tailscale. Step-by-step guide: FREE_SETUP.md (same folder).
 #
-# Usage, as root (Oracle runs it for you if you paste the snippet from FREE_SETUP.md as the
-# instance's cloud-init script):
+# Usage, as root (the cloud runs it for you if you paste the snippet from FREE_SETUP.md as the server's
+# cloud-init / startup script; Google runs startup scripts at every boot, which is fine):
 #     TS_AUTHKEY='tskey-auth-...' PANEL_PASSWORD='four random words' bash install.sh
 # It saves the settings, then continues as the systemd service "xaubot-install", which retries after
 # errors and resumes after a reboot. Finished steps are skipped when it runs again.
@@ -39,8 +40,11 @@ die() {
 # ------------------------------------------------------------------------------------------ phase 1
 # Validate and save the settings, then hand over to a systemd service (cloud-init returns quickly).
 if [ "${1:-}" != "--run" ]; then
+    if [ -f "$STATE/done-panel" ]; then          # a startup script that runs at every boot: nothing to do
+        echo "XauBot is already installed."; exit 0
+    fi
     [ "$(uname -m)" = x86_64 ] || die "this server is $(uname -m). MT5 needs an x86 (AMD/Intel) server: \
-on Oracle choose the shape VM.Standard.E2.1.Micro, not Ampere."
+on Oracle choose VM.Standard.E2.1.Micro (not Ampere), on Google e2-micro."
     TS_AUTHKEY="${TS_AUTHKEY:-}"
     PANEL_PASSWORD="${PANEL_PASSWORD:-}"
     if [ -f "$CONF" ] && [ -z "$PANEL_PASSWORD" ]; then      # running again: keep the saved settings
