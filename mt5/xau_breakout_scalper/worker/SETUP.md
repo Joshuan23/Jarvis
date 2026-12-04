@@ -62,8 +62,9 @@ even when your phone is off.
    - **Variable name / value:** leave empty. These are only for the build; the password goes in step 3.
 5. Tap **Deploy**.
 6. **The branch.** Cloudflare builds your repository's main branch (`master`), which doesn't have the bot
-   until this work is merged, so that first build fails. That's expected. Fix it once:
-   **xaubot → Settings → Build → Branch control**, set the production branch to
+   until this work is merged, so that first build fails with "root directory not found". That's expected. Fix it
+   once: **xaubot → Settings → Build → Branch control** (on the phone, swipe the tab row left to find
+   **Settings**), set the production branch to
    `claude/upbeat-albattani-dycyfa` and save. The next push to that branch starts a build that works. (Retrying
    the failed build would build `master` again.) Once the bot is on `master`, skip this step.
 7. When a build has worked (the log ends with "Deployed xaubot" and the schedule `* * * * *`), note the
