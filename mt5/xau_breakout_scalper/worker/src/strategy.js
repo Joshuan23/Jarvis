@@ -125,6 +125,64 @@ export function evaluateHourly(h1, newHour, allowLongs, allowShorts) {
   return { dir: 0, atr };
 }
 
+// ------------------------------------------------------------------ trend + POI (order block) strategy
+export const POI_STOP_BUFFER_ATR = 0.25;     // stop this far (x ATR of M5) beyond the zone
+export const POI_DISPLACEMENT_BARS = 3;      // the strong move must happen within 3 M5 candles
+
+/** Order-block zones ("points of interest") on M5 candles completed before `beforeT`, newest first.
+ *  Demand zone (dir 1): the last down candle before a strong up move: within 3 candles a close at least
+ *  dispAtr x ATR(14) of M5 above that candle's high. The zone is the candle's low..high. Supply zone (dir -1)
+ *  is the mirror. A zone is dropped once an M5 candle closes through its far side ("broken"), or when it is
+ *  older than lookbackBars. Returns [{dir, low, high, t, formedT}] (t = the order-block candle's open time). */
+export function findPOIs(m5, beforeT, dispAtr, lookbackBars) {
+  const bars = m5.filter((c) => c.t + 5 * MIN <= beforeT);
+  const atr = atrLast(bars, ATR_PERIOD);
+  if (!(atr > 0)) return [];
+  const zones = [];
+  for (let i = Math.max(0, bars.length - lookbackBars); i < bars.length - 1; i++) {
+    const ob = bars[i], next = bars[i + 1];
+    const moves = bars.slice(i + 1, i + 1 + POI_DISPLACEMENT_BARS);
+    let dir = 0, j = -1;
+    if (ob.close < ob.open && next.close > next.open) {
+      j = moves.findIndex((c) => c.close - ob.high >= dispAtr * atr);
+      if (j >= 0) dir = 1;
+    } else if (ob.close > ob.open && next.close < next.open) {
+      j = moves.findIndex((c) => ob.low - c.close >= dispAtr * atr);
+      if (j >= 0) dir = -1;
+    }
+    if (!dir) continue;
+    const formed = i + 1 + j;
+    const later = bars.slice(formed + 1);
+    const broken = dir > 0 ? later.some((c) => c.close < ob.low) : later.some((c) => c.close > ob.high);
+    if (!broken) zones.push({ dir, low: ob.low, high: ob.high, t: ob.t, formedT: bars[formed].t });
+  }
+  return zones.reverse();
+}
+
+/** At the open of `newBar`: if the trend on M15 (EMA20 vs EMA50) is up and the M1 candle that just closed
+ *  dipped into a demand zone and closed up (close > open, still above the zone), buy; mirror for sells.
+ *  `used` holds zones already traded (by t). Returns {dir, atr (M5), zone, stop} (stop = raw price). */
+export function evaluatePOI(m1, m5, m15, newBar, { dispAtr, lookbackBars, allowLongs, allowShorts, used = {} }) {
+  m1 = m1.filter((c) => c.t < newBar);
+  const none = { dir: 0, atr: null, zone: null, stop: null };
+  const sig = m1.at(-1);
+  if (!sig || sig.t + MIN !== newBar) return none;
+  const { trend } = trendAt(m15, newBar, 15);
+  if (trend === 0 || (trend > 0 && !allowLongs) || (trend < 0 && !allowShorts)) return none;
+  const bars = m5.filter((c) => c.t + 5 * MIN <= sig.t);
+  const atr = atrLast(bars, ATR_PERIOD);
+  for (const z of findPOIs(m5, sig.t, dispAtr, lookbackBars)) {
+    if (z.dir !== trend || used[z.t]) continue;
+    const touched = trend > 0
+      ? sig.low <= z.high && sig.open > z.low && sig.close > sig.open && sig.close >= z.low
+      : sig.high >= z.low && sig.open < z.high && sig.close < sig.open && sig.close <= z.high;
+    if (!touched) continue;
+    const stop = trend > 0 ? z.low - POI_STOP_BUFFER_ATR * atr : z.high + POI_STOP_BUFFER_ATR * atr;
+    return { dir: trend, atr, zone: z, stop };
+  }
+  return { ...none, atr };
+}
+
 /** Signal at the open of `newBar` (right after an M1 candle closed). m1 / m5: candles
  *  {t, open, high, low, close}, oldest first. Mirrors EvaluateSignal():
  *    long  if trend up   and close[1] > max(high[2..n+1])

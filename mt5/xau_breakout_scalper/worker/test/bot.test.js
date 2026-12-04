@@ -671,3 +671,99 @@ test("hourly settings are checked", async () => {
   r = await h.connect({}, { hourly_max_hours: 1.5 });
   assert.match(r.data.error, /whole number/);
 });
+
+// ------------------------------------------------------------------ trend + POI scalper
+/** Candles for a POI buy (dir 1) or sell (-1) on the M1 candle that closes at `bar`: an M15 trend, an M5
+ *  order block (zone 1.0797-1.0802 for buys, 1.0798-1.0803 for sells), and a touch-and-reject M1 candle. */
+function poiSetup(h, bar, dir = 1, { touch = true, keepZones = false } = {}) {
+  const sigT = bar - MIN, last5 = Math.floor(sigT / (5 * MIN)) * 5 * MIN - 5 * MIN, last15 = Math.floor(bar / (15 * MIN)) * 15 * MIN - 15 * MIN;
+  const c = (t, o, hi, lo, cl) => ({ t, open: o, high: hi, low: lo, close: cl });
+  const flat = (t, px) => c(t, px, px + 0.00021, px - 0.00021, px);
+  const after = dir > 0 ? 1.0808 : 1.0792;
+  if (!keepZones) h.fake.m5 = Array.from({ length: 60 }, (_, i) => {
+    const t = last5 - (59 - i) * 5 * MIN;
+    if (i < 40) return flat(t, 1.08);
+    if (i === 40) return dir > 0 ? c(t, 1.0801, 1.0802, 1.0797, 1.0798) : c(t, 1.0799, 1.0803, 1.0798, 1.0802);
+    if (i === 41) return dir > 0 ? c(t, 1.0798, 1.0809, 1.07975, after) : c(t, 1.0802, 1.08025, 1.0791, after);
+    return flat(t, after);
+  });
+  if (!keepZones) h.fake.m15 = Array.from({ length: 300 }, (_, i) => {
+    const px = 1.08 - dir * (299 - i) * 0.00003;
+    return c(last15 - (299 - i) * 15 * MIN, px, px + 0.0002, px - 0.0002, px);
+  });
+  const m1 = Array.from({ length: 30 }, (_, i) => flat(sigT - (30 - i) * MIN, dir > 0 ? 1.0804 : 1.0796));
+  m1.push(dir > 0
+    ? c(sigT, 1.0804, 1.08055, touch ? 1.08015 : 1.08035, 1.0805)
+    : c(sigT, 1.0796, 1.07985, 1.07945, 1.0795));
+  h.fake.m1 = m1;
+}
+
+function poiHarness(settings = {}) {
+  return new Harness({ fake: { symbol: "EUR_USD", bid: 1.08048, ask: 1.0806 }, scale: { base: 1.08, k: 0.0002 },
+    settings: { strategy: "poi", ...settings } });
+}
+
+/** Next minute boundary that is 1 minute after an M5 boundary (so the signal candle opens an M5 candle). */
+function nextPoiMinute(h, seconds = 3) {
+  let bar = Math.floor(h.clock / MIN) * MIN + MIN;
+  while ((bar - MIN) % (5 * MIN) !== 0) bar += MIN;
+  h.clock = bar + seconds * 1000;
+  return bar;
+}
+
+test("POI scalper: buys when a 1-minute candle turns up inside a demand zone, stop below the zone, target 2x", async () => {
+  const h = poiHarness();
+  await h.started();
+  const bar = nextPoiMinute(h);
+  poiSetup(h, bar, 1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1, JSON.stringify((await h.state()).status.messages.slice(-3)));
+  const o = h.fake.orders[0];
+  assert.equal(+o.units > 0, true);
+  // stop: zone low 1.0797 - 0.25 x ATR(M5) 0.00042 = 1.079595, rounded away -> 1.07959 (10.1 pips below the ask)
+  assert.equal(o.stopLossOnFill.price, "1.07959");
+  assert.equal(o.takeProfitOnFill.price, "1.08261");    // ask 1.0806 + 2 x 0.001005 (the planned stop distance)
+  assert.equal(o.units, "238095");                      // 250 / (0.00101 + 0.00004)
+  assert.equal(o.tradeClientExtensions.comment.startsWith("XBP L"), true);
+  let v = await h.state();
+  assert.match(v.status.messages.join("\n"), /POI: BUY signal, price turned at the demand zone 1\.07970–1\.08020/);
+  assert.equal(v.status.position.seconds_to_time_exit, 3600);       // 60 min from the fill
+  assert.equal(h.storage.alarm, bar + 3000 + 60 * MIN);
+
+  // stopped out; the same zone touched again later: not traded twice
+  h.fake.hitStop([...h.fake.trades.keys()][0]);
+  const bar2 = nextPoiMinute(h);
+  poiSetup(h, bar2, 1, { keepZones: true });          // same zones, a new touch-and-reject candle
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  // ...while a zone that wasn't traded yet would still be taken (control for the line above)
+  const h2 = poiHarness();
+  await h2.started();
+  const b = nextPoiMinute(h2);
+  poiSetup(h2, b, 1);
+  h2.clock = b + 5 * MIN + 3000;                       // first seen 5 minutes later
+  poiSetup(h2, b + 5 * MIN, 1, { keepZones: true });
+  await h2.core.tick();
+  assert.equal(h2.fake.orders.length, 1);
+  v = await h.state();
+  assert.equal(v.status.recent_trades[0].exit, "SL");
+});
+
+test("POI scalper: sells at a supply zone in a downtrend; no trade without a touch", async () => {
+  const h = poiHarness();
+  await h.started();
+  let bar = nextPoiMinute(h);
+  poiSetup(h, bar, 1, { touch: false });
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 0);
+  h.fake.bid = 1.0795; h.fake.ask = 1.07962;
+  h.clock += 15 * MIN;                                  // a new 15-minute candle, now in a downtrend
+  bar = nextPoiMinute(h);
+  poiSetup(h, bar, -1);
+  await h.core.tick();
+  assert.equal(h.fake.orders.length, 1);
+  const o = h.fake.orders[0];
+  assert.equal(+o.units < 0, true);
+  assert.equal(o.stopLossOnFill.price, "1.08041");      // zone high 1.0803 + 0.000105, rounded away
+  assert.equal(o.takeProfitOnFill.price, "1.07769");    // bid 1.0795 - 2 x 0.000905 (the planned stop distance)
+});

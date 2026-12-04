@@ -13,8 +13,8 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/style.css?v=3">
-  <script src="/static/app.js?v=3" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=4">
+  <script src="/static/app.js?v=4" defer></script>
 </head>
 <body>
   <!-- ============================================================ login -->
@@ -145,7 +145,17 @@
           <select id="s-strategy">
             <option value="breakout">Breakout scalper (1-minute candles)</option>
             <option value="hourly">Hourly take-profit</option>
+            <option value="poi">Trend + POI scalper</option>
           </select>
+          <div id="poi-box">
+            <div class="grid2">
+              <div><label for="s-poi_rr">Target (× stop)</label><input id="s-poi_rr" type="number" step="0.1" min="0.5" max="10" inputmode="decimal"></div>
+              <div><label for="s-poi_max_minutes">Close after (min, 0 = never)</label><input id="s-poi_max_minutes" type="number" step="1" min="0" max="1440" inputmode="numeric"></div>
+              <div><label for="s-poi_displacement_atr">Strong move (× ATR)</label><input id="s-poi_displacement_atr" type="number" step="0.1" min="0.3" max="5" inputmode="decimal"></div>
+              <div><label for="s-poi_lookback_hours">Zones from the last (hours)</label><input id="s-poi_lookback_hours" type="number" step="1" min="1" max="24" inputmode="numeric"></div>
+            </div>
+            <p class="muted small">Trend: EMA20 vs EMA50 on 15-minute candles. POI: the last opposite 5-minute candle before a strong move (an order block). Entry: a 1-minute candle dips into the zone and closes back in the trend direction. Stop just beyond the zone; each zone is traded once; one trade at a time.</p>
+          </div>
           <div id="hourly-box">
             <div class="grid2">
               <div><label for="s-hourly_tp_pips">Take profit (pips)</label><input id="s-hourly_tp_pips" type="number" step="0.5" min="0.5" max="500" inputmode="decimal"></div>

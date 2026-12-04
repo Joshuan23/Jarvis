@@ -119,13 +119,15 @@ the panel may say **Not responding**.
 - **Updates:** when new code lands on the branch, Cloudflare rebuilds and the bot carries on with its saved
   state.
 
-## Two strategies
+## Three strategies
 
 Pick one under **Strategy → How it trades** in the panel. One runs at a time.
 
 - **Breakout scalper** (the default): the EA's rules on 1-minute candles, described in
   [How it trades](#how-it-trades).
 - **Hourly take-profit:** see [below](#hourly-take-profit).
+- **Trend + POI scalper:** trades pullbacks to order blocks in the trend direction; see
+  [below](#trend--poi-scalper).
 
 ## How it trades
 
@@ -189,6 +191,32 @@ Where it differs from the EA in MT5:
   weeks on demo, not the win rate.
 - Trades kept past 17:00 New York pay (or earn) OANDA's overnight financing. A trade left open over the
   weekend can jump past its stop when the market reopens. **Close after** limits both.
+
+## Trend + POI scalper
+
+Follows the trend and enters where price is likely to turn back with it, at a point of interest (POI). In
+this bot a POI is an **order block**.
+- **Trend:** EMA20 vs EMA50 on the last completed **15-minute** candle. Up: only buys. Down: only sells.
+- **POI (order block):** on **5-minute** candles, the last down candle before a strong move up (a demand zone),
+  or the last up candle before a strong move down (a supply zone). "Strong" means that within 3 candles the
+  price closes at least **Strong move (× ATR)** times the average 5-minute range beyond that candle (default
+  1×). The zone is that candle's low to high. Zones from the last **4 hours** count; a zone is dropped once a
+  5-minute candle closes through its far side.
+- **Entry (the predicted reversal):** every minute, if the 1-minute candle that just closed dipped into a zone
+  of the trend's direction and closed back in the trend direction (for buys: low inside the zone, close above
+  the open), the bot enters at once.
+- **Stop:** just beyond the zone (a quarter of the average 5-minute range past it). **Target:** 2× the stop
+  distance (**Target (× stop)**). **Close after:** 60 minutes (0 = never). Stop and target sit at OANDA.
+- Each zone is traded once. One trade at a time; risk 0.25% per trade; the daily loss limit, drawdown halt,
+  spread limit, trading hours and Pause all apply.
+
+**What to expect.** Expect a few trades a day on a major pair, more when the market is moving, none when it's
+flat or the spread is wide. Order blocks and POIs are popular ideas, but there's no solid evidence that they
+predict reversals better than chance, and this exact version has never been tested on real prices.
+- The stop depends on the zone's size, often several pips up to a couple of dozen on EUR/USD, so the spread is
+  a smaller share of it than for the breakout scalper.
+- With a 2× target, the bot breaks even if about 1 trade in 3 wins (a little more after costs).
+- Run it on demo for a few weeks before trusting it.
 
 ## Currency pairs
 
@@ -268,8 +296,8 @@ phrase. The panel then shows a red **REAL MONEY** banner.
   `src/auth.js` (sessions, token encryption), `src/bot.js` (the Durable Object), `src/index.js` (the Worker:
   panel files, API, cron). The panel is in `public/`.
 - Tests (from this folder, Node 20+): `npm install`, then
-  - `npm test`: 38 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
-    clock, for gold, EUR/USD and USD/JPY and both strategies
+  - `npm test`: 42 unit and integration tests against a fake OANDA (`test/fake_oanda.js`) with a controlled
+    clock, for gold, EUR/USD and USD/JPY and all three strategies
   - `npm run e2e`: starts the fake OANDA and `wrangler dev` (Cloudflare's runtime) and drives the panel API and
     the minute timer; checks an entry, the panel close and the alarm-based time exit. Takes about 3 minutes.
 - `OANDA_TEST_URL` points the bot at a test server. Never set it on Cloudflare: the token would be sent there.

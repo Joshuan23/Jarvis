@@ -142,3 +142,57 @@ test("server clock is New York + 7 h, through daylight saving", () => {
   assert.equal(S.newYorkOffsetMs(Date.UTC(2026, 2, 8, 6, 59)), -5 * 3_600_000);
   assert.equal(S.newYorkOffsetMs(Date.UTC(2026, 2, 8, 7, 0)), -4 * 3_600_000);
 });
+
+// ------------------------------------------------------------------ POI (order block) zones
+const M5 = 5 * MIN;
+/** 60 M5 candles ending at t0: flat at 1.0800 (range 4.2 pips), an order block at index 40,
+ *  a strong move at 41, flat at the new level after. dir 1 = demand zone, -1 = supply zone. */
+function poiBars(t0, dir = 1, moveClose = 1.0808) {
+  const flat = (t, px) => c(t, px, px + 0.00021, px - 0.00021, px);
+  const after = dir > 0 ? moveClose : 2 * 1.08 - moveClose;
+  return Array.from({ length: 60 }, (_, i) => {
+    const t = t0 - (59 - i) * M5;
+    if (i < 40) return flat(t, 1.08);
+    if (i === 40) return dir > 0 ? c(t, 1.0801, 1.0802, 1.0797, 1.0798) : c(t, 1.0799, 1.0803, 1.0798, 1.0802);
+    if (i === 41) return dir > 0 ? c(t, 1.0798, 1.0809, 1.07975, after) : c(t, 1.0802, 1.08025, 1.0791, after);
+    return flat(t, after);
+  });
+}
+
+test("POI: order block before a strong move is a zone; weak moves and broken zones are not", () => {
+  const t0 = T0, before = t0 + M5;
+  let z = S.findPOIs(poiBars(t0, 1), before, 1.0, 48);
+  assert.equal(z.length, 1);
+  assert.deepEqual({ dir: z[0].dir, low: z[0].low, high: z[0].high, t: z[0].t }, { dir: 1, low: 1.0797, high: 1.0802, t: t0 - 19 * M5 });
+  z = S.findPOIs(poiBars(t0, -1), before, 1.0, 48);
+  assert.equal(z.length, 1);
+  assert.deepEqual({ dir: z[0].dir, low: z[0].low, high: z[0].high }, { dir: -1, low: 1.0798, high: 1.0803 });
+  // a move of 0.4 pips past the high is less than 1 x ATR (4.2 pips): no zone
+  assert.equal(S.findPOIs(poiBars(t0, 1, 1.08024), before, 1.0, 48).length, 0);
+  // older than the lookback: no zone
+  assert.equal(S.findPOIs(poiBars(t0, 1), before, 1.0, 10).length, 0);
+  // a later M5 close below the zone breaks it
+  const broken = poiBars(t0, 1);
+  broken[50] = c(broken[50].t, 1.0808, 1.0809, 1.0790, 1.0795);
+  assert.equal(S.findPOIs(broken, before, 1.0, 48).length, 0);
+});
+
+test("POI signal: with the M15 trend, a 1-minute candle that dips into the zone and closes back out", () => {
+  const newBar = T0 + 6 * MIN, sigT = newBar - MIN;                   // M5 candles up to T0 are complete at sigT
+  const m5 = poiBars(T0, 1);
+  const m15 = Array.from({ length: 300 }, (_, i) => {
+    const px = 1.07 + i * 0.00003;
+    return c(T0 - (299 - i) * 15 * MIN, px, px + 0.0002, px - 0.0002, px);
+  });
+  const m15down = m15.map((b, i) => ({ ...b, close: 1.09 - i * 0.00003 }));
+  const opts = { dispAtr: 1.0, lookbackBars: 48, allowLongs: true, allowShorts: true };
+  const sig = (o, h, l, cl) => [c(sigT - MIN, 1.0804, 1.0805, 1.0803, 1.0804), c(sigT, o, h, l, cl)];
+  let r = S.evaluatePOI(sig(1.0804, 1.08055, 1.08015, 1.0805), m5, m15, newBar, opts);
+  assert.equal(r.dir, 1);
+  assert.ok(near(r.stop, 1.0797 - 0.25 * r.atr));
+  assert.equal(S.evaluatePOI(sig(1.0804, 1.08055, 1.08015, 1.0803), m5, m15, newBar, opts).dir, 0);  // closed down
+  assert.equal(S.evaluatePOI(sig(1.0804, 1.0806, 1.08025, 1.0805), m5, m15, newBar, opts).dir, 0);   // didn't reach it
+  assert.equal(S.evaluatePOI(sig(1.0804, 1.08055, 1.08015, 1.0805), m5, m15down, newBar, opts).dir, 0); // against trend
+  assert.equal(S.evaluatePOI(sig(1.0804, 1.08055, 1.08015, 1.0805), m5, m15, newBar,
+    { ...opts, used: { [T0 - 19 * M5]: 1 } }).dir, 0);                                                  // already traded
+});

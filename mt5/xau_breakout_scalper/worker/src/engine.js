@@ -11,7 +11,7 @@
 import * as S from "./strategy.js";
 import { unixMs } from "./oanda.js";
 
-export const VERSION = "worker-1.1";
+export const VERSION = "worker-1.2";
 export const TAG = "xaubot";                       // tradeClientExtensions.tag of the bot's trades
 export const LIVE_PHRASE = "I ACCEPT LIVE TRADING RISK";
 export const M1_COUNT = 80;                        // >= breakout bars + ATR period + slack
@@ -20,7 +20,9 @@ export const SIGNAL_LATE_MS = 20_000;              // don't enter if the minute 
 export const TIME_EXIT_EARLY_MS = 25_000;          // minute timer: close if the 10 minutes end within 25 s
 export const H1_COUNT = 300;                       // hourly strategy: EMA50 on H1, seed weight (49/51)^250 < 1e-4
 export const HOURLY_LATE_MS = 5 * 60_000;          // hourly strategy: don't enter more than 5 min into the hour
-export const STRATEGIES = { breakout: "Breakout scalper (M1)", hourly: "Hourly take-profit (H1)" };
+export const M15_COUNT = 300;                      // POI strategy: EMA50 on M15
+export const STRATEGIES = { breakout: "Breakout scalper (M1)", hourly: "Hourly take-profit (H1)",
+  poi: "Trend + POI scalper (M15/M5/M1)" };
 
 // Panel setting -> [kind, default, min, max]. Ranges are enforced here, server-side.
 export const SETTINGS = {
@@ -40,6 +42,10 @@ export const SETTINGS = {
   hourly_tp_pips: ["float", 5.0, 0.5, 500.0],          // hourly: take profit this many pips from the entry
   hourly_stop_atr: ["float", 2.0, 0.5, 10.0],          // hourly: stop = this x ATR(14) of H1
   hourly_max_hours: ["int", 0, 0, 720],                // hourly: close after this many hours (0 = never)
+  poi_displacement_atr: ["float", 1.0, 0.3, 5.0],      // POI: the move away from the zone, x ATR(14) of M5
+  poi_lookback_hours: ["int", 4, 1, 24],               // POI: zones formed in the last N hours
+  poi_rr: ["float", 2.0, 0.5, 10.0],                   // POI: target = this x the stop distance
+  poi_max_minutes: ["int", 60, 0, 1440],               // POI: close after this many minutes (0 = never)
   allow_longs: ["bool", true],
   allow_shorts: ["bool", true],
 };
@@ -96,7 +102,7 @@ export const zeroCounters = () => ({ signals: 0, entries: 0, skip_spread: 0, ski
 export function newState() {
   return {
     v: 1, running: false, live: false, env: "practice", accountId: "", tokenEnv: "", settings: null,
-    risk: {}, lastSignalBar: 0, lastSignalCandle: 0, trades: {}, closed: [], counters: zeroCounters(), seq: 0,
+    risk: {}, lastSignalBar: 0, lastSignalCandle: 0, poiUsed: {}, trades: {}, closed: [], counters: zeroCounters(), seq: 0,
     messages: [], events: [], apiLog: [], lastTickMs: 0, lastTickOk: false, lastError: "", startedMs: 0,
   };
 }
@@ -124,7 +130,10 @@ export class Engine {
   get s() { return this.st.settings; }
   get hourly() { return this.st.settings.strategy === "hourly"; }
   /** Time exit in minutes for the active strategy (0 = none). */
-  exitMinutes() { return this.hourly ? this.s.hourly_max_hours * 60 : this.s.time_exit_minutes; }
+  exitMinutes() {
+    const s = this.s;
+    return s.strategy === "hourly" ? s.hourly_max_hours * 60 : s.strategy === "poi" ? s.poi_max_minutes : s.time_exit_minutes;
+  }
   get sym() { return this.st.settings.symbol; }
   server() { return S.toServer(this.now()); }
 
@@ -320,7 +329,9 @@ export class Engine {
       this.note(`Hourly: skipped this hour, the timer ran ${Math.round(late / 60_000)} min after the hour started`);
       return;
     }
-    const { dir, atr } = hourly ? await this.evaluateHourly(bar) : await this.evaluate(bar);
+    const poi = this.s.strategy === "poi";
+    const sig = hourly ? await this.evaluateHourly(bar) : poi ? await this.evaluatePoi(bar) : await this.evaluate(bar);
+    const { dir, atr } = sig;
     if (!dir) return;
     this.st.counters.signals++;
     if (!hourly && late > SIGNAL_LATE_MS) {
@@ -328,7 +339,49 @@ export class Engine {
       this.note(`Skip ${dir > 0 ? "BUY" : "SELL"} signal: the timer ran ${Math.round(late / 1000)} s after the candle closed`);
       return;
     }
-    await this.executeEntry(dir, atr);
+    if (poi) {
+      const z = sig.zone, d = +this.mem.spec.displayPrecision;
+      this.note(`POI: ${dir > 0 ? "BUY" : "SELL"} signal, price turned at the ${dir > 0 ? "demand" : "supply"} zone ` +
+        `${z.low.toFixed(d)}–${z.high.toFixed(d)} (order block of ${S.fmtServer(S.toServer(z.t)).slice(11, 16)})`);
+    }
+    await this.executeEntry(dir, atr, poi ? { stop: sig.stop, zone: sig.zone } : {});
+  }
+
+  /** M1 candles up to `bar`, or null if the just-closed candle was already evaluated (each candle once). */
+  async loadM1(bar) {
+    let m1 = await this.completed("M1", M1_COUNT, bar, 1);
+    for (let i = 0; i < 2 && (!m1.length || m1.at(-1).t < bar - S.MIN); i++) {
+      await this.sleep(this.retryMs);              // the just-closed candle can take a moment to appear
+      m1 = await this.completed("M1", M1_COUNT, bar, 1);
+    }
+    if (!m1.length || m1.at(-1).t <= (this.st.lastSignalCandle || 0)) return null;
+    this.st.lastSignalCandle = m1.at(-1).t;
+    return m1;
+  }
+
+  /** Completed candles of `gran` (`minutes` long) up to `bar`, cached until the next one is due. */
+  async loadCached(gran, minutes, count, bar) {
+    const m = this.mem, c = (m.cache ||= {});
+    const key = `${this.sym}:${S.floorMinutes(bar, minutes)}`;
+    const want = S.floorMinutes(bar - minutes * S.MIN, minutes);
+    const have = c[gran];
+    if (have && have.key === key && have.bars.length && have.bars.at(-1).t >= want) return have.bars;
+    let bars = await this.completed(gran, count, bar, minutes);
+    if (!bars.length || bars.at(-1).t < want) {
+      await this.sleep(this.retryMs);
+      bars = await this.completed(gran, count, bar, minutes);
+    }
+    c[gran] = { key, bars };
+    return bars;
+  }
+
+  async evaluatePoi(bar) {
+    const m1 = await this.loadM1(bar);
+    if (!m1) return { dir: 0, atr: null };
+    const [m5, m15] = [await this.loadCached("M5", 5, M5_COUNT, bar), await this.loadCached("M15", 15, M15_COUNT, bar)];
+    const s = this.s;
+    return S.evaluatePOI(m1, m5, m15, bar, { dispAtr: s.poi_displacement_atr, lookbackBars: s.poi_lookback_hours * 12,
+      allowLongs: s.allow_longs, allowShorts: s.allow_shorts, used: this.st.poiUsed || {} });
   }
 
   async evaluateHourly(hour) {
@@ -376,7 +429,7 @@ export class Engine {
   }
 
   /** ExecuteEntry(): spread check, ATR stop, sizing, market order with broker-side SL/TP, re-anchor. */
-  async executeEntry(dir, atr) {
+  async executeEntry(dir, atr, { stop = null, zone = null } = {}) {
     const s = this.s, side = dir > 0 ? "BUY" : "SELL";
     const [bid, ask] = this.bidAsk();
     if (!(bid > 0 && ask > 0)) return;
@@ -392,13 +445,13 @@ export class Engine {
     if (!(atr > 0)) return;
     const digits = +spec.displayPrecision;
     const tick = S.pow10(-digits);
-    const dist = (this.hourly ? s.hourly_stop_atr : s.atr_stop_mult) * atr;
+    const entry = dir > 0 ? ask : bid;
+    const dist = stop !== null ? dir * (entry - stop) : (this.hourly ? s.hourly_stop_atr : s.atr_stop_mult) * atr;
     if (dist < spread + tick) {
       this.st.counters.skip_stops++;
       this.note(`Skip ${side} signal: stop distance ${pips(dist)} is inside the spread`);
       return;
     }
-    const entry = dir > 0 ? ask : bid;
     const [sl, tp] = this.targets(dir, entry, dist, tick, digits);
     const unitDigits = +spec.tradeUnitsPrecision || 0;
     const vstep = S.pow10(-unitDigits);
@@ -423,7 +476,7 @@ export class Engine {
       opened = await this.api.marketOrder({
         instrument: this.sym, units: (dir * size.units).toFixed(unitDigits), sl: sl.toFixed(digits),
         tp: tp.toFixed(digits), priceBound: bound.toFixed(digits), tag: TAG,
-        comment: `${this.hourly ? "XBH" : "XBS"} ${dir > 0 ? "L" : "S"} ${atr.toFixed(digits)}`,
+        comment: `${{ hourly: "XBH", poi: "XBP" }[s.strategy] || "XBS"} ${dir > 0 ? "L" : "S"} ${atr.toFixed(digits)}`,
       });
     } catch (e) {
       this.st.counters.order_failures++;
@@ -438,6 +491,11 @@ export class Engine {
     const units = Math.abs(+opened.units) || size.units;
     const info = { id: opened.tradeID, dir, units, openMs, entry: fill, sl, tp };
     this.st.trades[opened.tradeID] = info;
+    if (zone) {                                        // each zone is traded once
+      const used = (this.st.poiUsed ||= {});
+      used[zone.t] = openMs;
+      for (const [k, v] of Object.entries(used)) if (openMs - v > 86_400_000) delete used[k];
+    }
     this.note(`Opened ${side} ${units} units @ ${fill.toFixed(digits)}, SL ${sl.toFixed(digits)}, TP ${tp.toFixed(digits)}`);
     await this.reanchor(info, dist, tick, digits);
     if (this.onTradeOpened && this.exitMinutes() > 0) {
@@ -449,7 +507,8 @@ export class Engine {
   /** ReanchorToFill(): keep the planned stop distance from the actual fill price. */
   /** [stop, target]: breakout = target at reward_risk x the stop; hourly = target hourly_tp_pips from the entry. */
   targets(dir, entry, dist, tick, digits) {
-    const [sl, tp] = S.stopsFor(dir, entry, dist, this.s.reward_risk, tick, digits);
+    const rr = this.s.strategy === "poi" ? this.s.poi_rr : this.s.reward_risk;
+    const [sl, tp] = S.stopsFor(dir, entry, dist, rr, tick, digits);
     if (!this.hourly) return [sl, tp];
     const pip = S.instrumentProfile(this.mem.spec).pip;
     return [sl, S.roundToTick(entry + dir * this.s.hourly_tp_pips * pip, tick, digits)];
