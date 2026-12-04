@@ -1,0 +1,33 @@
+# Render Blueprint for the XauBot cloud bot: no Windows computer or VPS needed.
+# Render dashboard -> New -> Blueprint -> pick this repository and branch ->
+# Blueprint path: mt5/xau_breakout_scalper/cloud/render.yaml
+# Step-by-step phone guide: CLOUD_SETUP.md (same folder).
+services:
+  - type: web
+    name: xaubot
+    runtime: python
+    # Always on. The free plan sleeps after 15 minutes without visitors, which would stop the bot.
+    plan: starter
+    rootDir: mt5/xau_breakout_scalper
+    buildCommand: pip install -r cloud/requirements.txt
+    startCommand: python panel/app.py
+    healthCheckPath: /healthz
+    disk:                       # keeps the risk limits, pause/halt state and login link across restarts
+      name: xaubot-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PANEL_BACKEND
+        value: cloud
+      - key: PANEL_HOST
+        value: 0.0.0.0
+      - key: PANEL_DATA_DIR
+        value: /var/data
+      - key: PYTHON_VERSION     # the MetaApi SDK was tested on Python 3.13; Render's newer default is not tested
+        value: 3.13.5
+      - key: METAAPI_RELIABILITY
+        value: regular          # "high" runs two cloud terminals and costs more
+      - key: PANEL_PASSWORD     # you choose it: at least 12 characters, NOT your broker password
+        sync: false
+      - key: METAAPI_TOKEN      # from metaapi.cloud -> API access token
+        sync: false

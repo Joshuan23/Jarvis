@@ -1,9 +1,12 @@
 """XauBot panel: control the MT5 gold bot from your phone.
 
-Run on the Windows machine (or VPS) where MT5 is installed:
-    start_panel.bat            (creates .venv, installs requirements, starts the panel)
-Then reach it from your phone through Tailscale (see README.md). The panel only
-listens on 127.0.0.1 by default; do not expose it to the internet directly.
+Two backends:
+  * terminal (default): runs on the Windows machine or VPS where MT5 is installed
+        start_panel.bat            (creates .venv, installs requirements, starts the panel)
+    and is reached from your phone through Tailscale (see README.md). It listens on
+    127.0.0.1 by default; do not expose it to the internet directly.
+  * cloud (PANEL_BACKEND=cloud): no computer needed. The bot runs on a cloud host such as
+    Render and trades through MetaApi's hosted MT5 terminal (see ../cloud/CLOUD_SETUP.md).
 """
 from __future__ import annotations
 
@@ -29,9 +32,10 @@ import winplatform  # noqa: E402
 
 STATIC = HERE / "static"
 SIMULATE = os.environ.get("PANEL_SIMULATE", "0") == "1"
+BACKEND = os.environ.get("PANEL_BACKEND", "terminal").strip().lower()
 PASSWORD = os.environ.get("PANEL_PASSWORD", "")
 HOST = os.environ.get("PANEL_HOST", "127.0.0.1")
-PORT = int(os.environ.get("PANEL_PORT", "8710"))
+PORT = int(os.environ.get("PANEL_PORT") or os.environ.get("PORT") or "8710")   # Render sets PORT
 _default_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / ("XauBotPanel" if os.name == "nt" else ".xaubotpanel")
 DATA_DIR = Path(os.environ.get("PANEL_DATA_DIR", str(_default_data))).expanduser()
 TERMINAL_DIR = os.environ.get("MT5_TERMINAL_DIR", "")
@@ -45,10 +49,21 @@ def _fail(msg: str) -> None:
 
 
 if len(PASSWORD) < 12:
-    _fail("Set PANEL_PASSWORD in panel\\.env to at least 12 characters. It protects your broker login.")
+    _fail("Set PANEL_PASSWORD (panel\\.env, or the host's environment settings) to at least 12 characters. "
+          "It protects your broker login.")
+if BACKEND not in ("terminal", "cloud"):
+    _fail("PANEL_BACKEND must be 'terminal' or 'cloud'")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-if SIMULATE:
+if BACKEND == "cloud":
+    sys.path.insert(0, str(HERE.parent))
+    from cloud.controller import CloudController, make_broker_factory  # noqa: E402
+
+    if not SIMULATE:
+        os.chdir(DATA_DIR)          # the MetaApi SDK keeps its history cache in ./.metaapi: keep it on the disk
+    bot = CloudController(DATA_DIR, make_broker_factory(SIMULATE), simulate=SIMULATE,
+                          token_set=SIMULATE or bool(os.environ.get("METAAPI_TOKEN", "").strip()))
+elif SIMULATE:
     from simulator import SimTerminal
 
     tdir = DATA_DIR / "sim_terminal"
@@ -64,7 +79,8 @@ else:
     terminal = winplatform.WindowsTerminal(tdir)
     store = CredentialStore(DATA_DIR / "credentials.bin", winplatform.dpapi_protect, winplatform.dpapi_unprotect)
 
-bot = BotController(terminal, tdir, DATA_DIR, store, simulate=SIMULATE)
+if BACKEND == "terminal":
+    bot = BotController(terminal, tdir, DATA_DIR, store, simulate=SIMULATE)
 
 # --------------------------------------------------------------------------- Flask
 app = Flask(__name__, static_folder=None)
@@ -121,6 +137,8 @@ def headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if BACKEND == "cloud" and not SIMULATE:      # served over HTTPS by the cloud host
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.path.startswith("/api/") or request.path == "/":
         resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -158,11 +176,16 @@ def sw():
     return resp
 
 
+@app.get("/healthz")
+def healthz():
+    return jsonify(ok=True)
+
+
 # --------------------------------------------------------------------------- auth
 @app.get("/api/session")
 def get_session():
     return jsonify(authenticated=authed(), csrf=session.get("csrf") if authed() else None,
-                   locked_for=_locked_for(), simulate=SIMULATE)
+                   locked_for=_locked_for(), simulate=SIMULATE, backend=BACKEND)
 
 
 @app.post("/api/login")
@@ -234,10 +257,11 @@ def forget():
 
 
 def main() -> None:
-    if HOST not in ("127.0.0.1", "localhost", "::1"):
+    if HOST not in ("127.0.0.1", "localhost", "::1") and BACKEND != "cloud":
         print(f"WARNING: listening on {HOST}. Anyone who can reach this address sees the login page. "
               "Prefer 127.0.0.1 + 'tailscale serve'.")
-    print(f"XauBot panel{' (SIMULATION)' if SIMULATE else ''} on http://{HOST}:{PORT}  data: {DATA_DIR}")
+    print(f"XauBot panel ({BACKEND} backend{', SIMULATION' if SIMULATE else ''}) on http://{HOST}:{PORT}  "
+          f"data: {DATA_DIR}")
     try:
         from waitress import serve
         serve(app, host=HOST, port=PORT, threads=8, ident="XauBot")

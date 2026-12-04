@@ -1,0 +1,7 @@
+# Cloud backend (Render or any Linux host). Install from mt5/xau_breakout_scalper:
+#   pip install -r cloud/requirements.txt
+flask>=3.0,<4
+python-dotenv>=1.0,<2
+waitress>=3.0,<4
+# Pinned: the adapter was written against this version's source code (see tests/test_contract.py).
+metaapi-cloud-sdk==29.1.1

@@ -12,6 +12,7 @@ let pollTimer = null;
 let view = null;
 let formFilled = false;
 let pendingCmd = null;
+const isCloud = () => !!(view && view.backend === "cloud");
 
 // ------------------------------------------------------------------ helpers
 function el(tag, attrs = {}, ...kids) {
@@ -106,14 +107,22 @@ function render(v) {
   $("btn-connect").disabled = !!v.busy;
 
   fillForm(v);
+  const cloud = v.backend === "cloud";
   $("saved-note").hidden = !v.remembered;
+  $("saved-note").textContent = cloud ? "MetaApi already stores the password for this account. Leave blank to use it."
+    : "A password for this account is saved on the bot computer (encrypted). Leave blank to use it.";
   $("btn-forget").hidden = !v.remembered;
+  $("btn-forget").textContent = cloud ? "Remove this account from MetaApi" : "Delete saved password";
+  $("btn-forget").disabled = cloud && (v.terminal_running || !!v.busy);
+  $("remember-wrap").hidden = cloud;
   $("f-remember").disabled = !v.can_remember;
+  $("btn-cancel").hidden = !(cloud && (v.terminal_running || v.desired_running) && !st);
   $("phrase-text").textContent = v.live_phrase;
+  $("log-terminal-title").textContent = cloud ? "MetaApi" : "MT5 journal";
 
   $("log-ea").textContent = (st && st.messages && st.messages.length) ? st.messages.slice().reverse().join("\n") : "No messages yet.";
   $("log-panel").textContent = v.events.slice().reverse().join("\n") || "–";
-  $("log-terminal").textContent = v.terminal_log.join("\n") || "No MT5 journal lines for today.";
+  $("log-terminal").textContent = v.terminal_log.join("\n") || (cloud ? "No MetaApi messages yet." : "No MT5 journal lines for today.");
 
   if (pendingCmd && st && st.last_cmd_id === pendingCmd) { toast(st.last_cmd_result || "Done"); pendingCmd = null; }
 }
@@ -126,18 +135,26 @@ function renderBanners(v) {
   const b = $("banners");
   b.replaceChildren();
   const st = v.status;
-  if (v.simulate) b.append(banner("info", "i", "Simulation mode: no MetaTrader, no broker. Prices and trades are random."));
+  const cloud = v.backend === "cloud";
+  if (v.simulate) b.append(banner("info", "i", cloud ? "Simulation mode: no MetaApi, no broker. Prices and trades are random."
+    : "Simulation mode: no MetaTrader, no broker. Prices and trades are random."));
+  if (v.token_missing) b.append(banner("critical", "!", "METAAPI_TOKEN is not set on the server. On Render: your service → Environment → add METAAPI_TOKEN."));
   if (v.last_error) b.append(banner("critical", "!", v.last_error));
   if (st && st.state !== "running" && st.message && v.phase === "error") b.append(banner("critical", "!", st.message));
   if (st && st.state === "running") {
     if (st.trade_mode === "real") b.append(banner("critical", "$", `REAL MONEY: live trading on account ${st.login}.`));
-    if (!st.connected) b.append(banner("warning", "▲", "MT5 is not connected to the broker. Check the account number, password and server, or the bot computer's internet."));
-    if (st.connected && !st.algo_allowed) b.append(banner("warning", "▲", "Algo trading is switched off in MT5 or for this account, so the bot cannot place orders."));
+    if (!st.connected) b.append(banner("warning", "▲", cloud ? "The cloud MT5 terminal is not connected to the broker right now. MetaApi reconnects by itself; if this lasts, check the account details."
+      : "MT5 is not connected to the broker. Check the account number, password and server, or the bot computer's internet."));
+    if (st.connected && !st.algo_allowed) b.append(banner("warning", "▲", st.investor_mode
+      ? "This is the investor (read-only) password, which cannot trade. Enter the trading (master) password and start again."
+      : cloud ? "The broker does not allow trading on this account right now, so the bot cannot place orders."
+      : "Algo trading is switched off in MT5 or for this account, so the bot cannot place orders."));
     if (st.halted_dd) b.append(banner("critical", "■", `Halted: equity fell ${st.peak_dd_limit_pct}% below its peak. The bot will not trade until you reset it below.`));
     if (st.daily_paused) b.append(banner("warning", "▲", `Paused for today: the ${st.daily_limit_pct}% daily loss limit was hit. Trading resumes at the next broker day.`));
   }
   if (v.phase === "error" && v.label === "Not responding" && v.terminal_running)
-    b.append(banner("warning", "▲", "MT5 is running but the bot has not reported in. The EA may have been removed, or algo trading is off. See Logs."));
+    b.append(banner("warning", "▲", cloud ? "The bot has not updated for a while. Tap Stop bot, then Start bot. See Logs."
+      : "MT5 is running but the bot has not reported in. The EA may have been removed, or algo trading is off. See Logs."));
   const authFail = v.terminal_log.some((l) => /authoriz.*failed|invalid account/i.test(l));
   if (authFail && (!st || !st.connected)) b.append(banner("critical", "!", "MT5 says the login failed. Re-enter the account number, password and server below."));
 }
@@ -176,7 +193,7 @@ function renderDash(v, st) {
   $("btn-close").hidden = !st.position;
   $("btn-reset").hidden = !st.halted_dd;
   for (const id of ["btn-pause", "btn-resume", "btn-close", "btn-reset"]) $(id).disabled = !ok;
-  $("btn-stop").disabled = !!v.busy || !v.terminal_running;
+  $("btn-stop").disabled = !!v.busy || !(v.terminal_running || v.desired_running);
 }
 
 function meter(id, used, limit, tripped, trippedText) {
@@ -287,7 +304,8 @@ async function onConnect(ev) {
     remember: $("f-remember").checked, mode, live_phrase: $("f-phrase").value, settings: readSettings(),
   };
   if (view && view.terminal_running) {
-    const ok = await ask({ title: "Restart the bot?", body: "MT5 will close and start again with these settings. An open trade keeps its broker-side stop and target.", ok: "Restart" });
+    const ok = await ask({ title: "Restart the bot?", body: isCloud() ? "The bot reconnects with these settings. An open trade keeps its broker-side stop and target."
+      : "MT5 will close and start again with these settings. An open trade keeps its broker-side stop and target.", ok: "Restart" });
     if (!ok) return;
   }
   if (mode === "live") {
@@ -298,7 +316,7 @@ async function onConnect(ev) {
     await call("POST", "/api/connect", body);
     $("f-password").value = "";
     $("f-phrase").value = "";
-    toast("Starting MT5… this takes up to a minute");
+    toast(isCloud() ? "Connecting… the first start can take 2–5 minutes" : "Starting MT5… this takes up to a minute");
     $("connect-card").open = false;
     $("connect-card").dataset.touched = "1";
     setTimeout(refresh, 800);
@@ -372,7 +390,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   $("btn-stop").addEventListener("click", async () => {
     const hasPos = view && view.status && view.status.position;
-    const r = await ask({ title: "Stop the bot?", body: "MT5 is closed. The bot places no new trades until you start it again.", ok: "Stop bot",
+    const r = await ask({ title: "Stop the bot?", body: isCloud() ? "The bot stops and its cloud MT5 terminal is shut down. No new trades until you start it again."
+      : "MT5 is closed. The bot places no new trades until you start it again.", ok: "Stop bot",
       check: hasPos ? "Also close the open position" : null });
     if (!r) return;
     try {
@@ -382,8 +401,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch (e) { toast(e.message); }
   });
   $("btn-forget").addEventListener("click", async () => {
-    if (!(await ask({ title: "Delete the saved password?", body: "The bot then can't reconnect by itself after a restart.", ok: "Delete" }))) return;
-    try { await call("POST", "/api/forget", {}); toast("Saved password deleted"); refresh(); } catch (e) { toast(e.message); }
+    const q = isCloud()
+      ? { title: "Remove the account from MetaApi?", body: "MetaApi deletes this account's cloud terminal and its copy of your MT5 password. You'll need the password to start again.", ok: "Remove" }
+      : { title: "Delete the saved password?", body: "The bot then can't reconnect by itself after a restart.", ok: "Delete" };
+    if (!(await ask(q))) return;
+    try { await call("POST", "/api/forget", {}); toast(isCloud() ? "Removing the account…" : "Saved password deleted"); refresh(); } catch (e) { toast(e.message); }
+  });
+  $("btn-cancel").addEventListener("click", async () => {
+    if (!(await ask({ title: "Cancel the start?", body: "The bot stops connecting and its cloud terminal is shut down.", ok: "Cancel start" }))) return;
+    try { await call("POST", "/api/stop", { close_positions: false }); toast("Stopping…"); setTimeout(refresh, 800); } catch (e) { toast(e.message); }
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && csrf) refresh(); });
 

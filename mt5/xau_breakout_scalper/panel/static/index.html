@@ -112,7 +112,7 @@
           <p id="saved-note" class="muted small" hidden>A password for this account is saved on the bot computer (encrypted). Leave blank to use it.</p>
           <label for="f-server">Server</label>
           <input id="f-server" name="server" placeholder="e.g. MetaQuotes-Demo" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-          <label class="check"><input id="f-remember" type="checkbox"> Remember the password on the bot computer, so it can reconnect after a restart</label>
+          <label class="check" id="remember-wrap"><input id="f-remember" type="checkbox"> Remember the password on the bot computer, so it can reconnect after a restart</label>
           <button id="btn-forget" class="btn link small" type="button" hidden>Delete saved password</button>
         </fieldset>
 
@@ -154,6 +154,7 @@
         </details>
 
         <button id="btn-connect" type="submit" class="btn primary">Start bot</button>
+        <button id="btn-cancel" type="button" class="btn" hidden>Cancel start</button>
         <p id="connect-error" class="form-error" role="alert"></p>
       </form>
     </details>
@@ -162,7 +163,7 @@
       <summary><h2>Logs</h2></summary>
       <h3>Bot messages</h3><pre id="log-ea" class="log"></pre>
       <h3>Panel</h3><pre id="log-panel" class="log"></pre>
-      <h3>MT5 journal</h3><pre id="log-terminal" class="log"></pre>
+      <h3 id="log-terminal-title">MT5 journal</h3><pre id="log-terminal" class="log"></pre>
     </details>
   </div>
 

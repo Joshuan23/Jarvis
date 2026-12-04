@@ -13,6 +13,7 @@
 | `Scripts/MakeSpreadStressSymbol.mq5` | Builds a custom symbol from your broker's real ticks with the spread × N |
 | `tools/wf.py` | Walk-forward planner, parameter picker, report summariser (Python 3 standard library only) |
 | `panel/` | **Phone control panel**: log the bot in, start/stop, pause, close, watch equity and risk limits. See [panel/README.md](panel/README.md); phone-only setup in [panel/PHONE_SETUP.md](panel/PHONE_SETUP.md) |
+| `cloud/` | **No computer at all**: the same rules in Python, run 24/7 on Render and trading through MetaApi's hosted MT5 terminal, with the same phone panel. Setup from a phone: [cloud/CLOUD_SETUP.md](cloud/CLOUD_SETUP.md). Untested against a real MetaApi account. |
 
 ## What the EA does
 

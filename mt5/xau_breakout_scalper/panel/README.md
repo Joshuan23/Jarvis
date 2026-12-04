@@ -7,8 +7,12 @@ close its trade and watch equity, risk limits and recent trades.
 
 *Screenshots are from simulation mode: random prices, no broker.*
 
-> **No Windows computer? Only a phone?** Follow **[PHONE_SETUP.md](PHONE_SETUP.md)**. You rent a Windows cloud
-> server, paste one install command into it from your phone, and then use only the phone app.
+> **No Windows computer? Only a phone?** Two options:
+> - **No computer at all** (simplest): **[../cloud/CLOUD_SETUP.md](../cloud/CLOUD_SETUP.md)**. The bot runs on
+>   Render and trades through MetaApi's cloud MT5 terminal. Everything is set up in your phone's browser. It runs
+>   a Python copy of the EA's rules.
+> - **Windows cloud server:** **[PHONE_SETUP.md](PHONE_SETUP.md)**. You rent a Windows VPS, paste one install
+>   command into it from your phone, and the real EA runs in MT5.
 
 > **Status.** I tested the panel on Linux in **simulation mode**, using a fake MT5 that reads and writes the same
 > files as the EA. That covers login, sessions, form checks, start/stop, commands, restart-after-crash and the phone
@@ -23,8 +27,9 @@ close its trade and watch equity, risk limits and recent trades.
                                        on your Windows VPS/PC        (same machine)
 ```
 
-MetaTrader 5 only runs on Windows, so the panel must run **on the same Windows machine as MT5**: a Windows VPS
-(recommended, always on) or a PC that stays on. It can't run on Render or a Linux host.
+MetaTrader 5 only runs on Windows, so this setup runs the panel **on the same Windows machine as MT5**: a Windows
+VPS (recommended, always on) or a PC that stays on. For Render or another Linux host, use the cloud backend in
+[../cloud/CLOUD_SETUP.md](../cloud/CLOUD_SETUP.md) (`PANEL_BACKEND=cloud`). It uses MetaApi instead of a local MT5.
 
 1. You enter the account number, password and server on your phone. They travel over HTTPS, inside your private
    Tailscale network.
