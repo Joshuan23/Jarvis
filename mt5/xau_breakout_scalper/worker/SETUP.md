@@ -54,13 +54,21 @@ even when your phone is off.
 3. Choose **GitHub** (the import-a-repository option). Sign in to GitHub when asked and allow Cloudflare
    access. "Only select repositories" → **Jarvis** is enough.
 4. Select the **Jarvis** repository and fill in:
-   - **Project / Worker name:** `xaubot` (exactly this: the build checks it)
-   - **Branch:** `claude/upbeat-albattani-dycyfa`, or `master` once this work is merged
-   - **Root directory** (may be under *Advanced* or *Build settings*): `mt5/xau_breakout_scalper/worker`
-   - **Build command:** leave empty. **Deploy command:** leave the default, `npx wrangler deploy`.
-5. Tap **Save and Deploy** (or **Deploy**). The first build takes 1–3 minutes. If Cloudflare asks you to
-   pick a **workers.dev subdomain**, choose any name.
-6. When it's done, note the address on the Worker's page, like `https://xaubot.yourname.workers.dev`.
+   - **Project name:** `xaubot` (exactly this: the build checks it)
+   - **Build command:** leave empty. **Deploy command:** leave `npx wrangler deploy`. **Preview command:** leave it.
+   - **Enable Preview builds:** turn **off**. **Protect with Cloudflare Access:** leave off.
+   - **Advanced settings → Path:** change `/` to `/mt5/xau_breakout_scalper/worker`
+   - **API token:** leave *Create new token*. If it asks for a name, type `xaubot-build`.
+   - **Variable name / value:** leave empty. These are only for the build; the password goes in step 3.
+5. Tap **Deploy**.
+6. **The branch.** Cloudflare builds your repository's main branch (`master`), which doesn't have the bot
+   until this work is merged, so that first build fails. That's expected. Fix it once:
+   **xaubot → Settings → Build → Branch control**, set the production branch to
+   `claude/upbeat-albattani-dycyfa` and save. The next push to that branch starts a build that works. (Retrying
+   the failed build would build `master` again.) Once the bot is on `master`, skip this step.
+7. When a build has worked (the log ends with "Deployed xaubot" and the schedule `* * * * *`), note the
+   address on the Worker's page, like `https://xaubot.yourname.workers.dev`. If Cloudflare asks you to pick a
+   **workers.dev subdomain**, choose any name.
 
 The screens and button names on Cloudflare change from time to time. If something is named differently,
 look for the same idea: create a Worker from a GitHub repository, with a root directory.
@@ -163,7 +171,7 @@ late. OANDA's demo and API are free.
 | Login page says **Setup isn't finished** | Add the `PANEL_PASSWORD` secret (step 3), at least 12 characters. |
 | Build failed: Worker name doesn't match | The project name must be `xaubot`. |
 | Build failed: no wrangler configuration found | Check the root directory: `mt5/xau_breakout_scalper/worker`. |
-| Build failed: root directory not found | Cloudflare built the `master` branch, which doesn't have the bot yet. Go to xaubot → **Settings → Build**, change the production branch to `claude/upbeat-albattani-dycyfa`, save, then **Deployments → View build history → Retry build**. |
+| Build failed: root directory not found | Cloudflare built the `master` branch, which doesn't have the bot yet. Go to xaubot → **Settings → Build → Branch control**, change the production branch to `claude/upbeat-albattani-dycyfa` and save. A new push to that branch then builds it (retrying the failed build would build `master` again). |
 | **OANDA refused the token** | Make the token while logged in to the **demo** account, copy all of it, and paste it again. A token from the live area only works with Real money, and the other way round. |
 | **Account … can't trade XAU_USD** | OANDA doesn't offer gold to everyone; US residents can't trade it there. The bot is built for gold, so this free route doesn't work for you. Tell me and we'll look at other options. |
 | **Your token has 2 accounts** | Copy one of the listed IDs into Account ID. |
