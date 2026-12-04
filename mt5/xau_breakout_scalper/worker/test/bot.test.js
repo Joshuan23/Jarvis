@@ -325,8 +325,12 @@ test("connect checks: live phrase, live token, several accounts, instrument", as
   r = await h.connect({ account_id: ACCOUNT }, { risk_percent: 5 });
   assert.match(r.data.error, /Risk percent must be between/);
   h.fake.instruments = ["EUR_USD"];
-  r = await h.connect({ account_id: ACCOUNT });
+  r = await h.connect({ account_id: ACCOUNT });                // OANDA's "not tradeable" error
   assert.match(r.data.error, /can't trade XAU_USD.*US residents/);
+  h.fake.untradeableAsEmpty = true;
+  r = await h.connect({ account_id: ACCOUNT });                // an empty instrument list
+  assert.match(r.data.error, /can't trade XAU_USD.*US residents/);
+  h.fake.untradeableAsEmpty = false;
   h.fake.instruments = ["XAU_USD"];
   r = await h.connect({ account_id: ACCOUNT });
   assert.equal(r.status, 200);

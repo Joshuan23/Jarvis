@@ -288,7 +288,10 @@ export class BotCore {
     try {
       [spec, summary] = await Promise.all([api.instrument(settings.symbol), api.summary()]);
     } catch (e) {
-      throw new InputError(`OANDA: ${errText(e)}`);
+      // OANDA answers "The Instrument ID(s) specified are not tradeable" when the account's division doesn't
+      // offer the instrument (seen on a US demo account for XAU_USD); other errors pass through.
+      if (!/not tradeable|Invalid value specified for 'instruments'/i.test(errText(e))) throw new InputError(`OANDA: ${errText(e)}`);
+      spec = null;
     }
     if (!spec) {
       throw new InputError(`Account ${accountId} can't trade ${settings.symbol}. OANDA doesn't offer gold in some ` +

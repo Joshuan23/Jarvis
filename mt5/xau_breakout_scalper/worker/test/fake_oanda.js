@@ -117,6 +117,10 @@ export class FakeOanda {
     }
     if (method === "GET" && rest === "instruments") {
       const names = (q.get("instruments") || "").split(",");
+      // what a real US demo account answered for XAU_USD (2026-12); untradeableAsEmpty gives an empty list instead
+      if (!this.untradeableAsEmpty && names.some((n) => !this.instruments.includes(n))) {
+        return [400, { errorMessage: "The Instrument ID(s) specified are not tradeable" }];
+      }
       return [200, { instruments: names.filter((n) => this.instruments.includes(n)).map((n) => ({ ...this.spec, name: n })) }];
     }
     if (method === "GET" && rest === "pricing") {
