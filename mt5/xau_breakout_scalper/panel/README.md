@@ -7,6 +7,9 @@ close its trade and watch equity, risk limits and recent trades.
 
 *Screenshots are from simulation mode: random prices, no broker.*
 
+> **No Windows computer? Only a phone?** Follow **[PHONE_SETUP.md](PHONE_SETUP.md)**. You rent a Windows cloud
+> server, paste one install command into it from your phone, and then use only the phone app.
+
 > **Status.** I tested the panel on Linux in **simulation mode**, using a fake MT5 that reads and writes the same
 > files as the EA. That covers login, sessions, form checks, start/stop, commands, restart-after-crash and the phone
 > layout. **I have not run it against a real MetaTrader 5 terminal, compiled the EA's new panel bridge, or tested
@@ -38,6 +41,9 @@ All the EA's own safety limits still apply. Live trading needs the real-money op
 `I ACCEPT LIVE TRADING RISK`, and the EA checks this again itself. Risk per trade is capped at 2%.
 
 ## Setup (about 30 minutes, once)
+
+*Phone only?* Use [PHONE_SETUP.md](PHONE_SETUP.md): `setup/install.ps1` does all of the steps below
+automatically on a fresh Windows VPS. The manual steps are here for reference.
 
 ### 1. A Windows machine that stays on
 A Windows VPS from your broker (many include a free one) or any Windows VPS provider, ideally in the same city as

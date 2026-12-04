@@ -12,7 +12,7 @@
 | `Presets/XauBreakoutScalper_demo.set` | Starter inputs: demo, 0.25% risk |
 | `Scripts/MakeSpreadStressSymbol.mq5` | Builds a custom symbol from your broker's real ticks with the spread × N |
 | `tools/wf.py` | Walk-forward planner, parameter picker, report summariser (Python 3 standard library only) |
-| `panel/` | **Phone control panel**: log the bot in, start/stop, pause, close, watch equity and risk limits. See [panel/README.md](panel/README.md) |
+| `panel/` | **Phone control panel**: log the bot in, start/stop, pause, close, watch equity and risk limits. See [panel/README.md](panel/README.md); phone-only setup in [panel/PHONE_SETUP.md](panel/PHONE_SETUP.md) |
 
 ## What the EA does
 
