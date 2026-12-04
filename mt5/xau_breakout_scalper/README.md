@@ -12,6 +12,7 @@
 | `Presets/XauBreakoutScalper_demo.set` | Starter inputs: demo, 0.25% risk |
 | `Scripts/MakeSpreadStressSymbol.mq5` | Builds a custom symbol from your broker's real ticks with the spread × N |
 | `tools/wf.py` | Walk-forward planner, parameter picker, report summariser (Python 3 standard library only) |
+| `panel/` | **Phone control panel**: log the bot in, start/stop, pause, close, watch equity and risk limits. See [panel/README.md](panel/README.md) |
 
 ## What the EA does
 
@@ -53,6 +54,15 @@ distances count from the **actual fill price**. That keeps risk per lot the same
   the last reset token.
 - No martingale, no grid, no averaging down, no adding to positions. Risk is a fixed percentage of current equity,
   so returns compound, and risk per trade stays the same whichever strategy variant you compare.
+
+**Panel bridge (v1.10).** With `InpPanelBridge=true` (the default), the EA does three things:
+- writes `MQL5\Files\XauBreakoutScalper_status.json` every 2 s
+- carries out `pause` / `resume` / `close_all` / `reset_dd` commands from `MQL5\Files\XauBreakoutScalper_cmd.txt`
+- unloads itself if it was started with an old `InpPanelLaunchId`, such as a chart restored from a previous session
+
+It also refuses to run twice for the same symbol and magic number in one terminal. Both checks stop the bot trading
+double size. Version 1.10 also fixes a 1.00 bug: when the EA refused to start (for example a real account without
+live opt-in), it overwrote the saved risk state and could clear a drawdown halt.
 
 **Live opt-in.** On a REAL account the EA refuses to load unless `InpAllowLive=true` **and**
 `InpLiveConfirm=I ACCEPT LIVE TRADING RISK`. Demo and contest accounts need neither.

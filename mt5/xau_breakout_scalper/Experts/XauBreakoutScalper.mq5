@@ -22,7 +22,7 @@
 //| on your broker's real tick data.                                  |
 //+------------------------------------------------------------------+
 #property copyright   "XauBreakoutScalper"
-#property version     "1.00"
+#property version     "1.10"
 #property description "Gold M1 breakout scalper with M5 EMA trend filter."
 #property description "Fixed-fractional risk, daily-loss pause, peak-drawdown halt."
 #property description "Demo by default: live trading requires explicit opt-in."
@@ -31,7 +31,11 @@
 
 #define LIVE_CONFIRM_PHRASE "I ACCEPT LIVE TRADING RISK"
 #define MAX_RISK_PERCENT    2.0     // hard cap against typos
-#define STATE_VERSION       1
+#define STATE_VERSION       2
+#define EA_VERSION          "1.10"
+#define STATUS_FILE         "XauBreakoutScalper_status.json"
+#define CMD_FILE            "XauBreakoutScalper_cmd.txt"
+#define LAUNCH_FILE         "XauBreakoutScalper_launch.txt"
 
 //====================================================================
 // Inputs
@@ -81,6 +85,10 @@ input bool   InpWriteCsv              = true;    // Write trades/daily/summary C
 input int    InpMinTradesForScore     = 100;     // OnTester: passes with fewer trades score -1e6
 input bool   InpModelCommissionIfZero = false;   // Reports only: charge InpCommissionPerLotRT when the tester charged none (custom symbols)
 
+input group "=== Remote control panel ==="
+input bool   InpPanelBridge           = true;    // Write status JSON + accept panel commands (MQL5\Files)
+input string InpPanelLaunchId         = "";      // Set by the panel; stale instances with an old id unload themselves
+
 //====================================================================
 // Types
 //====================================================================
@@ -92,6 +100,7 @@ struct RiskState
    double            peakEquity;
    bool              haltedDD;
    string            lastResetToken;
+   bool              remotePaused;   // new entries paused from the panel
   };
 
 struct DayStat
@@ -171,6 +180,21 @@ int g_cSignals = 0, g_cEntries = 0, g_cSkipSpread = 0, g_cSkipMinLot = 0,
     g_cSkipStops = 0, g_cSkipMargin = 0, g_cOrderFail = 0, g_cTimeExits = 0,
     g_cDailyStops = 0, g_cDDHalts = 0;
 
+// lifecycle / panel bridge
+bool      g_initOk        = false;   // OnDeinit must not save state of an instance that never initialised
+string    g_lockName      = "";
+double    g_lockVal       = 0.0;
+string    g_msgs[];                  // last messages, shown in the panel
+string    g_doneCmdIds[];            // recently processed panel command ids (dedupe)
+string    g_lastCmdId     = "";
+string    g_lastCmdResult = "";
+datetime  g_lastStatus    = 0;
+bool      g_tradesDirty   = true;
+datetime  g_lastTradesCalc = 0;
+string    g_tradesJson    = "[]";
+double    g_todayNet      = 0.0;
+int       g_todayTrades   = 0;
+
 //====================================================================
 // Small helpers
 //====================================================================
@@ -194,6 +218,24 @@ string YMD(const datetime t)
    MqlDateTime dt;
    TimeToStruct(t, dt);
    return StringFormat("%04d%02d%02d", dt.year, dt.mon, dt.day);
+  }
+
+// Print + keep for the panel
+void Note(const string s)
+  {
+   Print(s);
+   string line = TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS) + "  " + s;
+   int n = ArraySize(g_msgs);
+   if(n >= 20)
+     {
+      for(int i = 1; i < n; i++) g_msgs[i - 1] = g_msgs[i];
+      g_msgs[n - 1] = line;
+     }
+   else
+     {
+      ArrayResize(g_msgs, n + 1);
+      g_msgs[n] = line;
+     }
   }
 
 double ValuePerPriceUnit(const double price)
@@ -285,6 +327,7 @@ bool SaveState()
    FileWriteString(h, StringFormat("peakEquity=%.8f\r\n", g_state.peakEquity));
    FileWriteString(h, StringFormat("haltedDD=%d\r\n", g_state.haltedDD ? 1 : 0));
    FileWriteString(h, "lastResetToken=" + g_state.lastResetToken + "\r\n");
+   FileWriteString(h, StringFormat("remotePaused=%d\r\n", g_state.remotePaused ? 1 : 0));
    FileClose(h);
    if(!FileMove(tmp, 0, fn, FILE_REWRITE))
      { PrintFormat("SaveState: cannot move %s -> %s, err %d", tmp, fn, GetLastError()); return false; }
@@ -311,6 +354,7 @@ bool LoadState()
       else if(k == "peakEquity")     g_state.peakEquity     = StringToDouble(v);
       else if(k == "haltedDD")       g_state.haltedDD       = (StringToInteger(v) != 0);
       else if(k == "lastResetToken") g_state.lastResetToken = v;
+      else if(k == "remotePaused")   g_state.remotePaused   = (StringToInteger(v) != 0);
      }
    FileClose(h);
    return true;
@@ -374,7 +418,7 @@ void UpdateRiskState()
       g_stateDirty = true;
       string msg = StringFormat("PEAK DRAWDOWN HALT: equity %.2f <= %.2f%% below peak %.2f. Manual reset required (InpResetToken).",
                                 eq, InpPeakDDPercent, g_state.peakEquity);
-      Print(msg);
+      Note(msg);
       if(!g_tester) Alert(msg);
      }
 
@@ -386,7 +430,7 @@ void UpdateRiskState()
       g_stateDirty = true;
       string msg = StringFormat("DAILY LOSS PAUSE: equity %.2f is %.2f%% below day start %.2f. Paused until next broker day.",
                                 eq, InpDailyLossPercent, g_state.dayStartEquity);
-      Print(msg);
+      Note(msg);
       if(!g_tester) Alert(msg);
      }
 
@@ -562,7 +606,7 @@ int ExecuteEntry(const int dir)
    double lots = 0.0;
    string why  = "";
    if(!CalcLots(type, entry, sl, lots, why))
-     { PrintFormat("Skip %s signal: %s", dir > 0 ? "BUY" : "SELL", why); return -1; }
+     { Note(StringFormat("Skip %s signal: %s", dir > 0 ? "BUY" : "SELL", why)); return -1; }
 
    string cmt = StringFormat("XBS %s atr=%.2f", dir > 0 ? "L" : "S", atr[0]);
    bool sent = (dir > 0) ? g_trade.Buy(lots, _Symbol, entry, sl, tp, cmt)
@@ -571,11 +615,14 @@ int ExecuteEntry(const int dir)
    if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL && rc != TRADE_RETCODE_PLACED))
      {
       g_cOrderFail++;
-      PrintFormat("Order failed: %u %s (lots %.2f sl %.2f tp %.2f spread %.2f)",
-                  rc, g_trade.ResultRetcodeDescription(), lots, sl, tp, spread);
+      Note(StringFormat("Order failed: %u %s (lots %.2f sl %.2f tp %.2f spread %.2f)",
+                        rc, g_trade.ResultRetcodeDescription(), lots, sl, tp, spread));
       return -1;
      }
    g_cEntries++;
+   Note(StringFormat("Opened %s %.2f lots @ %s, SL %s, TP %s", dir > 0 ? "BUY" : "SELL", lots,
+                     DoubleToString(g_trade.ResultPrice() > 0 ? g_trade.ResultPrice() : entry, g_digits),
+                     DoubleToString(sl, g_digits), DoubleToString(tp, g_digits)));
    if(InpReanchorToFill) ReanchorToFill(dir, dist);
    return 1;
   }
@@ -604,7 +651,7 @@ void CheckEntry()
      {
       g_lastSignalBar = barT;
       g_pendingDir    = 0;
-      if(!g_state.haltedDD && !g_state.dailyPaused && InSession(now) && !HasExposure())
+      if(!g_state.haltedDD && !g_state.dailyPaused && !g_state.remotePaused && InSession(now) && !HasExposure())
         {
          int sig = EvaluateSignal(barT);
          if(sig != 0) { g_pendingDir = sig; g_pendingSince = now; g_cSignals++; }
@@ -612,7 +659,7 @@ void CheckEntry()
      }
 
    if(g_pendingDir == 0) return;
-   if(g_state.haltedDD || g_state.dailyPaused || HasExposure() || !InSession(now) || !TradingPermitted())
+   if(g_state.haltedDD || g_state.dailyPaused || g_state.remotePaused || HasExposure() || !InSession(now) || !TradingPermitted())
      { g_pendingDir = 0; return; }
    if(SymbolInfoInteger(_Symbol, SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_FULL)
      {
@@ -850,25 +897,353 @@ void WriteReports()
   }
 
 //====================================================================
+// Remote control panel bridge (live/demo only, never in the tester)
+//  * status : MQL5\Files\XauBreakoutScalper_status.json, rewritten every 2 s
+//  * command: MQL5\Files\XauBreakoutScalper_cmd.txt, lines "<id> <command>"
+//             commands: pause | resume | close_all | reset_dd
+//  * launch : MQL5\Files\XauBreakoutScalper_launch.txt holds the panel's
+//             current launch id; an instance started with another id (e.g.
+//             restored from an old chart profile) unloads itself.
+//====================================================================
+string JStr(const string s)
+  {
+   string o = "\"";
+   int n = StringLen(s);
+   for(int i = 0; i < n; i++)
+     {
+      ushort c = StringGetCharacter(s, i);
+      if(c == '"')       o += "\\\"";
+      else if(c == '\\') o += "\\\\";
+      else if(c < 32)    o += " ";
+      else               o += ShortToString(c);
+     }
+   return o + "\"";
+  }
+
+string JNum(const double v, const int digits = 2)
+  {
+   if(!MathIsValidNumber(v)) return "null";
+   return DoubleToString(v, digits);
+  }
+
+string JBool(const bool b) { return b ? "true" : "false"; }
+
+bool WriteTextAtomic(const string name, const string text)
+  {
+   string tmp = name + ".tmp";
+   int h = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE) return false;
+   FileWriteString(h, text);
+   FileClose(h);
+   return FileMove(tmp, 0, name, FILE_REWRITE);   // may fail while the panel is reading; retried next cycle
+  }
+
+string ReadFirstLine(const string name)
+  {
+   if(!FileIsExist(name)) return "";
+   int h = FileOpen(name, FILE_READ | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
+   if(h == INVALID_HANDLE) return "";
+   string line = FileIsEnding(h) ? "" : FileReadString(h);
+   FileClose(h);
+   StringTrimLeft(line); StringTrimRight(line);
+   return line;
+  }
+
+bool AcquireInstanceLock()
+  {
+   g_lockName = StringFormat("XBS_LOCK_%s_%I64u", _Symbol, InpMagic);
+   g_lockVal  = (double)(ChartID() % 1000000007) + 1.0;
+   if(!GlobalVariableCheck(g_lockName)) GlobalVariableTemp(g_lockName);   // temp: vanishes when the terminal closes
+   if(GlobalVariableSetOnCondition(g_lockName, g_lockVal, 0.0)) return true;
+   return (GlobalVariableGet(g_lockName) == g_lockVal);
+  }
+
+void ReleaseInstanceLock()
+  {
+   if(g_lockName != "" && GlobalVariableCheck(g_lockName) && GlobalVariableGet(g_lockName) == g_lockVal)
+      GlobalVariableSet(g_lockName, 0.0);
+  }
+
+bool AlgoAllowedNow()
+  {
+   return TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0 && MQLInfoInteger(MQL_TRADE_ALLOWED) != 0 &&
+          AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0 && AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0;
+  }
+
+void RefreshRecentTrades()
+  {
+   datetime now = TimeCurrent();
+   if(!HistorySelect(now - 7 * 86400, now + 3600)) return;
+   int total = HistoryDealsTotal();
+
+   long ids[];
+   int  nIds = 0;
+   for(int i = 0; i < total; i++)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0 || HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
+      ArrayResize(ids, nIds + 1, 64);
+      ids[nIds++] = HistoryDealGetInteger(d, DEAL_POSITION_ID);
+     }
+
+   double net[], vol[];
+   int    dir[];
+   long   reason[];
+   datetime tClose[];
+   ArrayResize(net, nIds); ArrayResize(vol, nIds); ArrayResize(dir, nIds);
+   ArrayResize(reason, nIds); ArrayResize(tClose, nIds);
+   for(int k = 0; k < nIds; k++) { net[k] = 0.0; vol[k] = 0.0; dir[k] = 0; reason[k] = -1; tClose[k] = 0; }
+
+   for(int i = 0; i < total; i++)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0 || HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
+      long type = HistoryDealGetInteger(d, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+      long pos = HistoryDealGetInteger(d, DEAL_POSITION_ID);
+      int idx = -1;
+      for(int k = nIds - 1; k >= 0; k--) if(ids[k] == pos) { idx = k; break; }
+      if(idx < 0) continue;
+      net[idx] += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_COMMISSION) +
+                  HistoryDealGetDouble(d, DEAL_SWAP) + HistoryDealGetDouble(d, DEAL_FEE);
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) == DEAL_ENTRY_IN)
+        {
+         dir[idx] = (type == DEAL_TYPE_BUY) ? 1 : -1;
+         vol[idx] = HistoryDealGetDouble(d, DEAL_VOLUME);
+        }
+      else
+        {
+         tClose[idx] = (datetime)HistoryDealGetInteger(d, DEAL_TIME);
+         reason[idx] = HistoryDealGetInteger(d, DEAL_REASON);
+        }
+     }
+
+   datetime day = DayOf(now);
+   g_todayNet = 0.0;
+   g_todayTrades = 0;
+   string js = "[";
+   int added = 0;
+   for(int k = nIds - 1; k >= 0; k--)
+     {
+      if(tClose[k] == 0) continue;
+      if(tClose[k] >= day) { g_todayNet += net[k]; g_todayTrades++; }
+      if(added >= 10) continue;
+      string rsn = (reason[k] == DEAL_REASON_SL) ? "SL" : (reason[k] == DEAL_REASON_TP) ? "TP" :
+                   (reason[k] == DEAL_REASON_EXPERT) ? "EA" : "other";
+      if(added > 0) js += ",";
+      js += "{\"close_time\":" + JStr(TimeToString(tClose[k], TIME_DATE | TIME_SECONDS)) +
+            ",\"dir\":" + IntegerToString(dir[k]) + ",\"volume\":" + JNum(vol[k], 2) +
+            ",\"net\":" + JNum(net[k], 2) + ",\"exit\":" + JStr(rsn) + "}";
+      added++;
+     }
+   g_tradesJson = js + "]";
+  }
+
+void WriteStatus(const string state, const string message)
+  {
+   if(!InpPanelBridge || g_tester) return;
+   if(state == "running" && (g_tradesDirty || TimeLocal() - g_lastTradesCalc >= 30))
+     {
+      RefreshRecentTrades();
+      g_tradesDirty = false;
+      g_lastTradesCalc = TimeLocal();
+     }
+
+   MqlTick tk;
+   bool hasTick = SymbolInfoTick(_Symbol, tk);
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   ENUM_ACCOUNT_TRADE_MODE tm = (ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   string tms = (tm == ACCOUNT_TRADE_MODE_REAL) ? "real" : (tm == ACCOUNT_TRADE_MODE_CONTEST) ? "contest" : "demo";
+   int dg = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
+
+   string pos = "null";
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || !IsMineSelected()) continue;
+      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
+      long left = (InpTimeExitMinutes > 0) ? (long)InpTimeExitMinutes * 60 - ((long)TimeCurrent() - (long)opened) : -1;
+      pos = "{\"ticket\":" + IntegerToString((long)t) +
+            ",\"dir\":" + IntegerToString(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? 1 : -1) +
+            ",\"volume\":" + JNum(PositionGetDouble(POSITION_VOLUME), 2) +
+            ",\"price_open\":" + JNum(PositionGetDouble(POSITION_PRICE_OPEN), dg) +
+            ",\"sl\":" + JNum(PositionGetDouble(POSITION_SL), dg) +
+            ",\"tp\":" + JNum(PositionGetDouble(POSITION_TP), dg) +
+            ",\"profit\":" + JNum(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) +
+            ",\"open_time\":" + JStr(TimeToString(opened, TIME_DATE | TIME_SECONDS)) +
+            ",\"seconds_to_time_exit\":" + IntegerToString(left) + "}";
+      break;
+     }
+
+   string msgs = "[";
+   for(int i = 0; i < ArraySize(g_msgs); i++) msgs += (i > 0 ? "," : "") + JStr(g_msgs[i]);
+   msgs += "]";
+
+   string j = "{";
+   j += "\"v\":1,\"ea_version\":" + JStr(EA_VERSION) + ",\"state\":" + JStr(state) + ",\"message\":" + JStr(message);
+   j += ",\"launch_id\":" + JStr(InpPanelLaunchId) + ",\"updated_unix\":" + IntegerToString((long)TimeGMT());
+   j += ",\"server_time\":" + JStr(TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS));
+   j += ",\"connected\":" + JBool(TerminalInfoInteger(TERMINAL_CONNECTED) != 0) + ",\"algo_allowed\":" + JBool(AlgoAllowedNow());
+   j += ",\"login\":" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + ",\"server\":" + JStr(AccountInfoString(ACCOUNT_SERVER));
+   j += ",\"company\":" + JStr(AccountInfoString(ACCOUNT_COMPANY)) + ",\"trade_mode\":" + JStr(tms);
+   j += ",\"currency\":" + JStr(AccountInfoString(ACCOUNT_CURRENCY));
+   j += ",\"balance\":" + JNum(AccountInfoDouble(ACCOUNT_BALANCE)) + ",\"equity\":" + JNum(eq);
+   j += ",\"margin\":" + JNum(AccountInfoDouble(ACCOUNT_MARGIN)) + ",\"free_margin\":" + JNum(AccountInfoDouble(ACCOUNT_MARGIN_FREE));
+   j += ",\"symbol\":" + JStr(_Symbol) + ",\"bid\":" + (hasTick ? JNum(tk.bid, dg) : "null") + ",\"ask\":" + (hasTick ? JNum(tk.ask, dg) : "null");
+   j += ",\"spread\":" + (hasTick ? JNum(tk.ask - tk.bid, dg) : "null") + ",\"max_spread\":" + JNum(InpMaxSpreadPrice, dg);
+   j += ",\"in_session\":" + JBool(InSession(TimeCurrent()));
+   j += ",\"halted_dd\":" + JBool(g_state.haltedDD) + ",\"daily_paused\":" + JBool(g_state.dailyPaused) + ",\"remote_paused\":" + JBool(g_state.remotePaused);
+   j += ",\"day_start_equity\":" + JNum(g_state.dayStartEquity) + ",\"peak_equity\":" + JNum(g_state.peakEquity);
+   j += ",\"daily_limit_pct\":" + JNum(InpDailyLossPercent) + ",\"peak_dd_limit_pct\":" + JNum(InpPeakDDPercent) + ",\"risk_pct\":" + JNum(InpRiskPercent);
+   j += ",\"live_enabled\":" + JBool(InpAllowLive && InpLiveConfirm == LIVE_CONFIRM_PHRASE);
+   j += ",\"position\":" + pos;
+   j += ",\"today\":{\"trades\":" + IntegerToString(g_todayTrades) + ",\"net\":" + JNum(g_todayNet) + "}";
+   j += ",\"recent_trades\":" + g_tradesJson;
+   j += ",\"counters\":{\"signals\":" + IntegerToString(g_cSignals) + ",\"entries\":" + IntegerToString(g_cEntries) +
+        ",\"skip_spread\":" + IntegerToString(g_cSkipSpread) + ",\"skip_min_lot\":" + IntegerToString(g_cSkipMinLot) +
+        ",\"skip_margin\":" + IntegerToString(g_cSkipMargin) + ",\"order_failures\":" + IntegerToString(g_cOrderFail) +
+        ",\"time_exits\":" + IntegerToString(g_cTimeExits) + "}";
+   j += ",\"last_cmd_id\":" + JStr(g_lastCmdId) + ",\"last_cmd_result\":" + JStr(g_lastCmdResult);
+   j += ",\"messages\":" + msgs + "}";
+   WriteTextAtomic(STATUS_FILE, j);
+  }
+
+bool CmdAlreadyDone(const string id)
+  {
+   for(int i = 0; i < ArraySize(g_doneCmdIds); i++) if(g_doneCmdIds[i] == id) return true;
+   return false;
+  }
+
+void RememberCmd(const string id)
+  {
+   int n = ArraySize(g_doneCmdIds);
+   if(n >= 50)
+     {
+      for(int i = 1; i < n; i++) g_doneCmdIds[i - 1] = g_doneCmdIds[i];
+      g_doneCmdIds[n - 1] = id;
+     }
+   else
+     {
+      ArrayResize(g_doneCmdIds, n + 1);
+      g_doneCmdIds[n] = id;
+     }
+  }
+
+void ProcessPanelCommands()
+  {
+   if(!InpPanelBridge || g_tester || !FileIsExist(CMD_FILE)) return;
+   string work = CMD_FILE + ".work";
+   if(!FileMove(CMD_FILE, 0, work, FILE_REWRITE)) return;     // the panel may be writing; retry next second
+   int h = FileOpen(work, FILE_READ | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE) return;
+   string lines[];
+   int n = 0;
+   while(!FileIsEnding(h))
+     {
+      string line = FileReadString(h);
+      StringTrimLeft(line); StringTrimRight(line);
+      if(line == "") continue;
+      ArrayResize(lines, n + 1);
+      lines[n++] = line;
+     }
+   FileClose(h);
+   FileDelete(work);
+
+   for(int i = 0; i < n; i++)
+     {
+      int sp = StringFind(lines[i], " ");
+      if(sp <= 0) continue;
+      string id  = StringSubstr(lines[i], 0, sp);
+      string cmd = StringSubstr(lines[i], sp + 1);
+      StringTrimLeft(cmd); StringTrimRight(cmd);
+      if(CmdAlreadyDone(id)) continue;
+      RememberCmd(id);
+      string result;
+      if(cmd == "pause")
+        {
+         g_state.remotePaused = true;
+         g_pendingDir = 0;
+         result = "New entries paused";
+        }
+      else if(cmd == "resume")
+        {
+         g_state.remotePaused = false;
+         result = "New entries resumed";
+        }
+      else if(cmd == "close_all")
+        {
+         CloseAllMine("panel request");
+         result = (CountMyPositions() == 0) ? "Positions closed" : "Close requested; position still open (see messages)";
+        }
+      else if(cmd == "reset_dd")
+        {
+         double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+         g_state.haltedDD = false;
+         g_state.peakEquity = eq;
+         g_state.lastResetToken = "panel-" + id;
+         result = StringFormat("Drawdown halt cleared; peak reset to %.2f", eq);
+        }
+      else result = "Unknown command: " + cmd;
+      g_lastCmdId = id;
+      g_lastCmdResult = result;
+      Note("Panel: " + result);
+     }
+   SaveState();
+   WriteStatus("running", "");
+   g_lastStatus = TimeLocal();
+  }
+
+string DeinitReasonText(const int reason)
+  {
+   switch(reason)
+     {
+      case REASON_REMOVE:      return "EA removed from chart";
+      case REASON_RECOMPILE:   return "EA recompiled";
+      case REASON_CHARTCHANGE: return "chart symbol/period changed";
+      case REASON_CHARTCLOSE:  return "chart closed";
+      case REASON_PARAMETERS:  return "inputs changed";
+      case REASON_ACCOUNT:     return "account changed";
+      case REASON_TEMPLATE:    return "template applied";
+      case REASON_INITFAILED:  return "initialisation failed";
+      case REASON_CLOSE:       return "terminal closed";
+     }
+   return "stopped";
+  }
+
+//====================================================================
 // Event handlers
 //====================================================================
 int OnInit()
   {
    g_tester = (MQLInfoInteger(MQL_TESTER) != 0);
    g_optim  = (MQLInfoInteger(MQL_OPTIMIZATION) != 0);
+   g_initOk = false;
+
+   //--- a chart restored from an old profile must not run next to the panel's current instance
+   if(!g_tester && InpPanelLaunchId != "")
+     {
+      string expected = ReadFirstLine(LAUNCH_FILE);
+      if(expected != InpPanelLaunchId)
+        {
+         PrintFormat("Stale instance (launch id %s, current %s): unloading.", InpPanelLaunchId, expected);
+         return INIT_FAILED;
+        }
+     }
 
    //--- input validation
    if(InpRiskPercent <= 0.0 || InpRiskPercent > MAX_RISK_PERCENT)
-     { PrintFormat("InpRiskPercent must be in (0, %.1f]", MAX_RISK_PERCENT); return INIT_PARAMETERS_INCORRECT; }
-   if(InpFastEMA < 1 || InpSlowEMA <= InpFastEMA)  { Print("Need 1 <= FastEMA < SlowEMA"); return INIT_PARAMETERS_INCORRECT; }
-   if(InpBreakoutBars < 1 || InpAtrPeriod < 1)     { Print("BreakoutBars and AtrPeriod must be >= 1"); return INIT_PARAMETERS_INCORRECT; }
-   if(InpAtrStopMult <= 0.0 || InpRewardRisk <= 0.0) { Print("AtrStopMult and RewardRisk must be > 0"); return INIT_PARAMETERS_INCORRECT; }
-   if(InpTimeExitMinutes < 0)                      { Print("TimeExitMinutes must be >= 0"); return INIT_PARAMETERS_INCORRECT; }
-   if(InpDailyLossPercent <= 0.0 || InpPeakDDPercent <= 0.0) { Print("Loss limits must be > 0"); return INIT_PARAMETERS_INCORRECT; }
-   if(InpMaxSpreadPrice <= 0.0 || InpMaxDeviationPrice < 0.0) { Print("Spread/deviation limits invalid"); return INIT_PARAMETERS_INCORRECT; }
+     { PrintFormat("InpRiskPercent must be in (0, %.1f]", MAX_RISK_PERCENT); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpFastEMA < 1 || InpSlowEMA <= InpFastEMA)  { Print("Need 1 <= FastEMA < SlowEMA"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpBreakoutBars < 1 || InpAtrPeriod < 1)     { Print("BreakoutBars and AtrPeriod must be >= 1"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpAtrStopMult <= 0.0 || InpRewardRisk <= 0.0) { Print("AtrStopMult and RewardRisk must be > 0"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpTimeExitMinutes < 0)                      { Print("TimeExitMinutes must be >= 0"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpDailyLossPercent <= 0.0 || InpPeakDDPercent <= 0.0) { Print("Loss limits must be > 0"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpMaxSpreadPrice <= 0.0 || InpMaxDeviationPrice < 0.0) { Print("Spread/deviation limits invalid"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
    if(InpSessionStartHour < 0 || InpSessionStartHour > 23 || InpSessionEndHour < 0 || InpSessionEndHour > 23 ||
       InpSessionStartMinute < 0 || InpSessionStartMinute > 59 || InpSessionEndMinute < 0 || InpSessionEndMinute > 59)
-     { Print("Session hours/minutes out of range"); return INIT_PARAMETERS_INCORRECT; }
+     { Print("Session hours/minutes out of range"); WriteStatus("bad_parameters", "Invalid inputs, see Experts log"); return INIT_PARAMETERS_INCORRECT; }
    if(PeriodSeconds(InpTrendTF) <= PeriodSeconds(InpSignalTF))
       Print("Warning: trend timeframe is not higher than signal timeframe.");
 
@@ -882,6 +1257,7 @@ int OnInit()
            {
             Alert("XauBreakoutScalper: REAL account detected. Live orders are disabled. Set InpAllowLive=true and InpLiveConfirm=\"",
                   LIVE_CONFIRM_PHRASE, "\" to opt in. EA will now unload.");
+            WriteStatus("refused_live", "Real account detected but live trading was not enabled. Choose Live mode and type the confirmation phrase.");
             return INIT_FAILED;
            }
          Alert("XauBreakoutScalper: LIVE trading ENABLED on real account ", AccountInfoInteger(ACCOUNT_LOGIN),
@@ -889,8 +1265,15 @@ int OnInit()
         }
      }
 
+   //--- only one instance per symbol + magic in this terminal
+   if(!g_tester && !AcquireInstanceLock())
+     {
+      Print("Another XauBreakoutScalper instance with the same symbol and magic is already running in this terminal: unloading.");
+      return INIT_FAILED;
+     }
+
    //--- symbol specs
-   if(!SymbolSelect(_Symbol, true)) { Print("Cannot select symbol"); return INIT_FAILED; }
+   if(!SymbolSelect(_Symbol, true)) { Print("Cannot select symbol"); WriteStatus("init_failed", "Symbol not available: " + _Symbol); return INIT_FAILED; }
    g_point    = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
    g_tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    g_digits   = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
@@ -930,7 +1313,7 @@ int OnInit()
    //--- risk state
    double eq = AccountInfoDouble(ACCOUNT_EQUITY);
    g_state.dayStart = 0; g_state.dayStartEquity = 0.0; g_state.dailyPaused = false;
-   g_state.peakEquity = 0.0; g_state.haltedDD = false; g_state.lastResetToken = "";
+   g_state.peakEquity = 0.0; g_state.haltedDD = false; g_state.lastResetToken = ""; g_state.remotePaused = false;
    if(!g_tester)
      {
       bool loaded = LoadState();
@@ -953,22 +1336,36 @@ int OnInit()
    if(g_state.haltedDD)
      {
       string msg = "XauBreakoutScalper is HALTED by the peak-drawdown limit. Enter a new InpResetToken to resume.";
-      Print(msg);
+      Note(msg);
       if(!g_tester) Alert(msg);
      }
 
    // do not act on a candle that closed before we were attached
    g_lastSignalBar = iTime(_Symbol, InpSignalTF, 0);
 
-   if(!g_tester) EventSetTimer(1);
+   g_initOk = true;
+   if(!g_tester)
+     {
+      EventSetTimer(1);
+      Note(StringFormat("Started v%s on %s, risk %.2f%%/trade, %s account", EA_VERSION, _Symbol, InpRiskPercent,
+                        AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_REAL ? "REAL" : "demo"));
+      WriteStatus("running", "");
+      g_lastStatus = TimeLocal();
+     }
    return INIT_SUCCEEDED;
   }
 
 void OnDeinit(const int reason)
   {
    EventKillTimer();
-   if(!g_tester) SaveState();
-   WriteReports();
+   if(g_initOk)
+     {
+      if(!g_tester) SaveState();
+      WriteReports();
+      WriteStatus("stopped", DeinitReasonText(reason));
+     }
+   ReleaseInstanceLock();
+   g_initOk = false;
    if(g_hFast != INVALID_HANDLE) IndicatorRelease(g_hFast);
    if(g_hSlow != INVALID_HANDLE) IndicatorRelease(g_hSlow);
    if(g_hAtr  != INVALID_HANDLE) IndicatorRelease(g_hAtr);
@@ -987,11 +1384,17 @@ void OnTimer()
    UpdateRiskState();
    ManagePositions();
    if(TimeLocal() - g_lastSave >= 30) SaveState();   // periodic flush of peak equity
+   if(InpPanelBridge)
+     {
+      ProcessPanelCommands();
+      if(TimeLocal() - g_lastStatus >= 2) { WriteStatus("running", ""); g_lastStatus = TimeLocal(); }
+     }
   }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
   {
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.symbol != _Symbol) return;
+   g_tradesDirty = true;
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk)) return;
    int n = ArraySize(g_dealInfo);
