@@ -163,6 +163,7 @@ late. OANDA's demo and API are free.
 | Login page says **Setup isn't finished** | Add the `PANEL_PASSWORD` secret (step 3), at least 12 characters. |
 | Build failed: Worker name doesn't match | The project name must be `xaubot`. |
 | Build failed: no wrangler configuration found | Check the root directory: `mt5/xau_breakout_scalper/worker`. |
+| Build failed: root directory not found | Cloudflare built the `master` branch, which doesn't have the bot yet. Go to xaubot → **Settings → Build**, change the production branch to `claude/upbeat-albattani-dycyfa`, save, then **Deployments → View build history → Retry build**. |
 | **OANDA refused the token** | Make the token while logged in to the **demo** account, copy all of it, and paste it again. A token from the live area only works with Real money, and the other way round. |
 | **Account … can't trade XAU_USD** | OANDA doesn't offer gold to everyone; US residents can't trade it there. The bot is built for gold, so this free route doesn't work for you. Tell me and we'll look at other options. |
 | **Your token has 2 accounts** | Copy one of the listed IDs into Account ID. |
