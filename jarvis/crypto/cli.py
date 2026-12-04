@@ -30,6 +30,17 @@ def print_status(bot) -> None:
 
 def main(action: str, months: int = 12) -> None:
     from .paper import BotRunner, PaperBot
+    if action == "scan":
+        from .scan import main as scan_main
+        res = scan_main()
+        print("\nSetups that passed every check (best return per drawdown first):")
+        for rep in res["reports"][:8]:
+            o = rep["oos"]
+            print(f"  {rep['name']} on {rep['tf']}-minute candles ({rep['entry']} entries): "
+                  f"{o['ret_pct']:+.1f}% with a worst drop of {o['max_dd_pct']:.1f}%, win rate {o['win_rate']:.0%}")
+        if not res["reports"]:
+            print("  none")
+        return
     if action == "research":
         from .research import main as research_main
         res = research_main(months=months)

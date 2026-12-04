@@ -283,7 +283,10 @@ class IctSweepMss(Strategy):
                "inside, then breaks the opposite swing; enters if enough confluences agree "
                "(fair value gap, 1h trend, displacement candle, RSI, discount/premium).")
     defaults = dict(pivot=5, min_rr=2.0, cooldown=20, require_fvg=True, htf_bias=True,
-                    min_confl=3, kill_only=True, max_hold=96)
+                    min_confl=3, kill_only=True, max_hold=96, htf_hours=0, be_at_r=0.0)
+    # htf_hours=0 means "auto": a trend timeframe 4x the candle size, at least 1 hour
+    # (1h for 5- and 15-minute candles, as in FlowEdge). be_at_r>0 moves the stop to
+    # breakeven once the trade is that many R in profit.
     grid = _grid(pivot=[3, 5], min_confl=[2, 3, 4], kill_only=[True, False], min_rr=[1.5, 2.0])
 
     def signals(self, b: Bars) -> Signals:
@@ -293,7 +296,7 @@ class IctSweepMss(Strategy):
         k = p["pivot"]
         a = ind.atr(b, 14)
         r = ind.rsi(b.c, 14)
-        htf = ind.htf_ema_bias(b, 1, 50)
+        htf = ind.htf_ema_bias(b, p["htf_hours"] or max(1, round(4 * b.minutes / 60)), 50)
         # pivot at bar c0 (strictly above/below k bars each side) is known at bar c0 + k
         left_h = ind.shift(ind.rolling_max(b.h, k))
         left_l = ind.shift(ind.rolling_min(b.l, k))
@@ -355,6 +358,7 @@ class IctSweepMss(Strategy):
                         else c[i] - p["min_rr"] * risk
                     sig.side[i], sig.stop[i], sig.target[i] = -1, stop, tgt
                     armed_s, last_entry = False, i
+        sig.be_at_r = float(p["be_at_r"])
         return _finalize(sig, b)
 
 
@@ -386,10 +390,46 @@ class SupertrendFlip(Strategy):
         return _finalize(sig, b)
 
 
+class TrendBreakout(Strategy):
+    key = "trend_breakout"
+    name = "Donchian trend follower"
+    summary = ("Classic trend following: buy when price closes above its highest high of the last N "
+               "candles (mirror for shorts). No profit target: it rides the move until a trailing exit "
+               "(3 ATR below the recent high, or a close below the shorter-term low).")
+    defaults = dict(n=20, exit="chandelier", trend=True, stop_atr=2.0, max_hold=1000)
+    grid = _grid(n=[20, 55], exit=["chandelier", "donchian"], trend=[True, False], stop_atr=[2.0, 3.0])
+    timeframes = (60, 240)
+    warmup = 300
+
+    def signals(self, b: Bars) -> Signals:
+        p = self.params
+        hi = ind.shift(ind.rolling_max(b.h, p["n"]))
+        lo = ind.shift(ind.rolling_min(b.l, p["n"]))
+        a = ind.atr(b, 14)
+        up, dn = b.c > hi, b.c < lo
+        if p["trend"]:
+            e200 = ind.ema(b.c, 200)
+            up &= b.c > e200
+            dn &= b.c < e200
+        sig = _empty(len(b), p["max_hold"])
+        sig.side[up] = 1
+        sig.side[dn] = -1
+        sig.stop = b.c - sig.side * p["stop_atr"] * a
+        if p["exit"] == "chandelier":
+            a22 = ind.atr(b, 22)
+            sig.exit_long = b.c < ind.rolling_max(b.h, 22) - 3 * a22
+            sig.exit_short = b.c > ind.rolling_min(b.l, 22) + 3 * a22
+        else:
+            m = max(p["n"] // 2, 5)
+            sig.exit_long = b.c < ind.shift(ind.rolling_min(b.l, m))
+            sig.exit_short = b.c > ind.shift(ind.rolling_max(b.h, m))
+        return _finalize(sig, b)
+
+
 STRATEGIES: dict[str, type[Strategy]] = {
     cls.key: cls
     for cls in (EmaPullback, VwapReversion, BollingerRsi, Rsi2Trend, DonchianBreakout,
-                SqueezeBreakout, NyOpenBreakout, IctSweepMss, SupertrendFlip)
+                SqueezeBreakout, NyOpenBreakout, IctSweepMss, SupertrendFlip, TrendBreakout)
 }
 
 

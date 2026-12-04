@@ -34,6 +34,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 | `./start.sh crypto run` | Crypto paper-trading bot in the terminal (it also runs inside the web app) |
 | `./start.sh crypto status` | Paper account summary |
 | `./start.sh crypto research` | Re-run the strategy research on the latest 12 months of data (~10 minutes) |
+| `./start.sh crypto scan` | Deeper scan: 5 years, 7 coins, 15-minute to 4-hour candles (~10 minutes, saves `~/.jarvis/crypto/scan.json`) |
 
 ### Voice in the terminal (optional)
 
@@ -78,6 +79,14 @@ What the research also found, so you know the limits:
 - **Fees decide everything.** The winner needs low, futures-style fees (about 0.03% taker / 0% maker). At typical mid-tier spot fees (0.20% taker) it lost 18%, and at entry-level spot fees (0.60% taker) it lost 83%.
 - **It needs to short.** The test year was a bear market (BTC −46%) and most of the profit came from shorts. Long-only (spot) was roughly break-even (+3%).
 - **Your 747 BOT grid** (martingale, the `XAUUSDH1BOT747.set` preset) was rebuilt for crypto too. It won 94 to 99% of its baskets and still lost 75 to 98% of the account, because one 4% equity stop wipes out hundreds of tiny wins.
+
+### Deeper scan: 5 years, 7 coins, bigger candles
+
+The first study covered only one year, and that year was one long fall. `./start.sh crypto scan` repeats the test on 5-minute data from January 2022 to November 2026 (crash, recovery, bull run and the 2026 fall) on BTC, ETH, SOL, XRP, DOGE, AVAX and LINK. It adds 30-minute, 1-hour and 4-hour versions of every strategy, a classic trend follower, and new FlowEdge settings (closer targets, a breakeven stop): **about 12,000 backtests**. Settings were picked on 2022 to 2024, ranked on 2025 to June 2026, and confirmed on July to November 2026.
+
+- **The FlowEdge ICT logic on 4-hour candles was the most reliable setup found.** With a 1.5R target it won 48% of trades and made +20% from January 2025 to November 2026 risking 0.5% per trade, with a 9% worst drop. It was up in 4 of 5 years, up on all 7 coins, and still profitable at mid-tier spot fees (+15%). 84 of its 96 settings made money in 2022 to 2024, and all 96 did in 2025 to 2026, so it isn't one lucky setting. It trades rarely (about one trade every 2 to 3 days across all coins), and it still relies on shorts.
+- **The current 15-minute setup is weaker over the long run.** From 2022 to 2024, which it was never tuned on, it made only +19% with a 35% drop, lost 13% in 2023, and loses money at anything above futures-style fees.
+- **Trend followers made the most money** (+88% in 2025 to 2026) but won only 23% of trades and had a 51% drop.
 
 The **Crypto** page shows all of this: the leaderboard, the backtest curve, month-by-month results, and the grid study. Run it on paper for a few weeks before thinking about real money. A backtest is not a promise.
 

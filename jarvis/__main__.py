@@ -6,6 +6,7 @@
     python -m jarvis crypto run      # crypto paper-trading bot in the terminal
     python -m jarvis crypto status   # paper account summary
     python -m jarvis crypto research # re-run the strategy research on fresh data
+    python -m jarvis crypto scan     # deeper scan: 5 years, 7 coins, 15m to 4h candles
     python -m jarvis crypto reset    # start the paper account over
 """
 
@@ -27,7 +28,7 @@ def main() -> None:
     v = sub.add_parser("voice", help="Voice chat in the terminal")
     v.add_argument("--wake", action="store_true", help="Only respond when you say 'Jarvis'")
     c = sub.add_parser("crypto", help="Crypto paper-trading bot")
-    c.add_argument("action", choices=["run", "status", "research", "reset"], nargs="?", default="status")
+    c.add_argument("action", choices=["run", "status", "research", "scan", "reset"], nargs="?", default="status")
     c.add_argument("--months", type=int, default=12, help="research: months of history to test on")
     args = parser.parse_args()
 

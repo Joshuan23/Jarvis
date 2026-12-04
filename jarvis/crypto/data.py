@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .indicators import Bars
+from .indicators import Bars, resample
 
 USER_AGENT = "jarvis-crypto-paper-bot/1.0"
 COINBASE = "https://api.exchange.coinbase.com"
@@ -60,10 +60,17 @@ def coinbase_candles(product: str, minutes: int, count: int, now_ms: int | None 
     candles at the previous close so bar counts stay aligned with time.
     """
     gran = minutes * 60
-    if gran not in COINBASE_GRANULARITIES:
-        raise DataError(f"Coinbase has no {minutes}-minute candles")
-    step = gran * 1000
     now_ms = now_ms or int(time.time() * 1000)
+    if gran not in COINBASE_GRANULARITIES:
+        # e.g. 30-minute or 4-hour candles: build them from 15-minute or 1-hour ones
+        base = max((g for g in COINBASE_GRANULARITIES if g < gran and gran % g == 0), default=None)
+        if base is None:
+            raise DataError(f"Coinbase has no {minutes}-minute candles")
+        aligned = now_ms // (gran * 1000) * (gran * 1000)   # only whole, closed candles
+        small = coinbase_candles(product, base // 60, (count + 1) * (gran // base), aligned, retries)
+        big = resample(small, minutes)
+        return big.slice(1, len(big))  # the first candle may be missing its start
+    step = gran * 1000
     end = now_ms // step * step            # open time of the still-forming candle
     start = end - count * step
     rows: dict[int, list] = {}
@@ -123,18 +130,24 @@ def _read_kline_zip(raw: bytes) -> np.ndarray:
     return np.asarray(rows, dtype=float)
 
 
-def _archive(symbol: str, kind: str, stamp: str, cache_dir: Path) -> np.ndarray:
-    name = f"{symbol}-1m-{stamp}"
+def _archive(symbol: str, kind: str, stamp: str, cache_dir: Path, interval: str = "1m") -> np.ndarray:
+    name = f"{symbol}-{interval}-{stamp}"
     cached = cache_dir / f"{name}.npy"
     if cached.exists():
         return np.load(cached)
-    arr = _read_kline_zip(_get(f"{BINANCE_ARCHIVE}/{kind}/klines/{symbol}/1m/{name}.zip", timeout=120))
+    arr = _read_kline_zip(_get(f"{BINANCE_ARCHIVE}/{kind}/klines/{symbol}/{interval}/{name}.zip", timeout=120))
     np.save(cached, arr)
     return arr
 
 
-def binance_history(symbol: str, months: list[str], cache_dir: Path, days: list[str] | None = None) -> Bars:
-    """1-minute history for e.g. "BTCUSDT" from monthly ("2026-05") and daily ("2026-11-03") archives.
+INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}
+
+
+def binance_history(symbol: str, months: list[str], cache_dir: Path, days: list[str] | None = None,
+                    interval: str = "1m") -> Bars:
+    """History for e.g. "BTCUSDT" from monthly ("2026-05") and daily ("2026-11-03") archives.
+
+    `interval` is the candle size ("1m" by default, "5m" for multi-year studies).
 
     A month whose monthly file isn't published yet (the first days of the next
     month) is assembled from its daily files instead.
@@ -144,7 +157,7 @@ def binance_history(symbol: str, months: list[str], cache_dir: Path, days: list[
     parts = []
     for stamp in months:
         try:
-            parts.append(_archive(symbol, "monthly", stamp, cache_dir))
+            parts.append(_archive(symbol, "monthly", stamp, cache_dir, interval))
             continue
         except Exception:
             pass
@@ -152,7 +165,7 @@ def binance_history(symbol: str, months: list[str], cache_dir: Path, days: list[
         got = 0
         for d in range(1, calendar.monthrange(y, m)[1] + 1):
             try:
-                parts.append(_archive(symbol, "daily", f"{stamp}-{d:02d}", cache_dir))
+                parts.append(_archive(symbol, "daily", f"{stamp}-{d:02d}", cache_dir, interval))
                 got += 1
             except Exception:
                 continue  # not published yet
@@ -160,12 +173,40 @@ def binance_history(symbol: str, months: list[str], cache_dir: Path, days: list[
             raise DataError(f"Could not download {symbol} history for {stamp}")
     for stamp in days or []:
         try:
-            parts.append(_archive(symbol, "daily", stamp, cache_dir))
+            parts.append(_archive(symbol, "daily", stamp, cache_dir, interval))
         except Exception as exc:
-            raise DataError(f"Could not download {symbol}-1m-{stamp}: {exc}") from exc
+            raise DataError(f"Could not download {symbol}-{interval}-{stamp}: {exc}") from exc
     if not parts:
         raise DataError(f"No history for {symbol}")
     a = np.concatenate(parts)
     a = a[np.argsort(a[:, 0], kind="stable")]
     a = a[np.r_[True, np.diff(a[:, 0]) > 0]]
-    return Bars(a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5], 1, symbol)
+    return Bars(a[:, 0].astype(np.int64), a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5],
+                INTERVAL_MINUTES[interval], symbol)
+
+
+def binance_funding(symbol: str, months: list[str], cache_dir: Path) -> np.ndarray:
+    """Perpetual-futures funding history: rows of (time ms, rate per funding period)."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for stamp in months:
+        cached = cache_dir / f"{symbol}-funding-{stamp}.npy"
+        if cached.exists():
+            parts.append(np.load(cached))
+            continue
+        try:
+            raw = _get(f"https://data.binance.vision/data/futures/um/monthly/fundingRate/{symbol}/"
+                       f"{symbol}-fundingRate-{stamp}.zip", timeout=60)
+        except Exception:
+            continue  # month not published yet
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            text = z.read(z.namelist()[0]).decode()
+        rows = []
+        for line in text.splitlines():
+            f = line.split(",")
+            if f and f[0].isdigit():
+                rows.append((int(f[0]), float(f[2])))
+        arr = np.asarray(rows, dtype=float)
+        np.save(cached, arr)
+        parts.append(arr)
+    return np.concatenate(parts) if parts else np.zeros((0, 2))

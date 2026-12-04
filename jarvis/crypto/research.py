@@ -59,10 +59,10 @@ def _summ(trades, fees: Fees, risk: float = 0.005, lev: float = 5.0) -> dict:
 
 def _job(args):
     """Worker: one coin x timeframe x strategy, every parameter set and entry type."""
-    sym_bars, tf, key, periods, fee_names = args
+    sym_bars, tf, key, periods, fee_names, grid = args
     b = resample(sym_bars, tf)
     out = []
-    for params in STRATEGIES[key].grid:
+    for params in grid:
         strat = build(key, **params)
         sig = strat.signals(b)
         for entry in ENTRIES:
@@ -92,11 +92,19 @@ def _pool(rows, period, fee):
 
 def run(bars_by_symbol: dict[str, Bars], periods: Periods, select_fee: str = "perps",
         fee_names=("perps", "active", "retail"), workers: int = 4, min_train_trades: int = 100,
-        log=print) -> dict:
+        log=print, plan: dict | None = None) -> dict:
+    """`plan` maps strategy key -> (timeframes, parameter grid); default: each strategy's own."""
     per = dict(periods.items())
-    jobs = [(b, tf, key, per, fee_names)
-            for key, cls in STRATEGIES.items() for tf in cls.timeframes for b in bars_by_symbol.values()]
-    log(f"Running {len(jobs)} jobs ({sum(len(STRATEGIES[j[2]].grid) for j in jobs) * len(ENTRIES)} backtests)...")
+    plan = plan or {key: (cls.timeframes, cls.grid) for key, cls in STRATEGIES.items()}
+    tf_bars: dict[tuple, Bars] = {}
+    for key, (tfs, _) in plan.items():
+        for tf in tfs:
+            for sym, b in bars_by_symbol.items():
+                if (sym, tf) not in tf_bars:
+                    tf_bars[sym, tf] = resample(b, tf)   # resample once, ship small bars to workers
+    jobs = [(tf_bars[sym, tf], tf, key, per, fee_names, grid)
+            for key, (tfs, grid) in plan.items() for tf in tfs for sym in bars_by_symbol]
+    log(f"Running {len(jobs)} jobs ({sum(len(j[5]) for j in jobs) * len(ENTRIES)} backtests)...")
     t0 = time.time()
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as ex:

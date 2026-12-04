@@ -114,6 +114,7 @@ class PaperBot:
         self.price = price
         self.strategy = build(self.settings.strategy, **self.settings.params)
         self._max_hold = self.strategy.params.get("max_hold", 96)
+        self._be_at_r = float(self.strategy.params.get("be_at_r", 0.0))
         self.lock = threading.RLock()
         self.state = self._load()
 
@@ -181,7 +182,7 @@ class PaperBot:
         qty = self._size(price, stop)
         if qty <= 0 or not math.isfinite(qty):
             return None
-        pos = Position(side, price, stop, target, self._max_hold, 0.0)
+        pos = Position(side, price, stop, target, self._max_hold, self._be_at_r)
         pos.limit_fill_bar = maker
         rec = dict(pos.to_dict(), qty=qty, entry_t=t, maker_entry=maker, limit_fill_bar=maker)
         self.state["coins"][coin]["position"] = rec
@@ -239,6 +240,7 @@ class PaperBot:
         bars = self.candles(product, s.timeframe, s.history_bars, now_ms=now)
         sig = self.strategy.signals(bars)
         self._max_hold = sig.max_hold
+        self._be_at_r = sig.be_at_r
         cs = self.state["coins"][coin]
         t = bars.t.tolist()
         last_closed = len(t) - 1

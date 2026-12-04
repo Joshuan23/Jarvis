@@ -205,3 +205,56 @@ def test_daily_loss_limit_blocks_new_trades(tmp_path: Path, monkeypatch):
     bot.state["day"]["realized"] = 0.0
     bot.set_paused(True)
     assert not bot._can_open()
+
+
+def test_paper_bot_honours_breakeven_stop(tmp_path: Path, monkeypatch):
+    b = random_walk(2600, minutes=15, seed=11)
+    step = 15 * 60_000
+
+    def candles(product, minutes, count, now_ms=None):
+        k = int(np.searchsorted(b.t, now_ms // step * step))
+        return b.slice(max(0, k - count), k)
+
+    monkeypatch.setitem(paper_mod.MARKETS, "TEST", ("TEST", "TEST"))
+    params = dict(pivot=3, min_confl=2, kill_only=False, min_rr=2.0, be_at_r=1.0)
+    strat = build("ict_sweep", **params)
+    s = BotSettings(strategy="ict_sweep", params=strat.params, timeframe=15, entry="limit", coins=["TEST"],
+                    daily_loss_limit_pct=1000, history_bars=1000)
+    bot = PaperBot(s, state_path=tmp_path / "state.json", candles=candles, price=lambda p: math.nan)
+    start = 1200
+    for k in range(start, len(b)):
+        bot.step_coin("TEST", int(b.t[k]) + 5_000)
+    live = [(t["entry_t"], t["exit_t"], t["reason"], round(t["exit"], 9)) for t in bot.state["trades"]]
+    bt = [(t.entry_t, t.exit_t, t.reason, round(t.exit, 9))
+          for t in simulate(b, strat.signals(b), entry="limit", start=start - 1)
+          if t.entry_t > int(b.t[start - 1]) and t.reason != "end" and t.exit_t <= int(b.t[-1])]
+    assert any(abs(t.exit - t.entry) < 1e-9 for t in simulate(b, strat.signals(b), entry="limit")), \
+        "expected some trades stopped out at breakeven"
+    assert live and live == bt[:len(live)]
+
+
+def test_coinbase_builds_four_hour_candles_from_hourly(monkeypatch):
+    import json as _json
+    from urllib.parse import parse_qs, urlparse
+    from jarvis.crypto import data
+
+    def fake_get(url, timeout=20.0):
+        q = parse_qs(urlparse(url).query)
+        gran = int(q["granularity"][0])
+        to_ms = lambda s: int(np.datetime64(s.rstrip("Z"), "ms").astype(np.int64))  # noqa: E731
+        a, z = to_ms(q["start"][0]), to_ms(q["end"][0])
+        rows = []
+        for t in range(a, z + 1, gran * 1000):
+            px = 100 + (t // 3_600_000) % 7      # deterministic price per hour
+            rows.append([t // 1000, px - 1, px + 1, px, px + 0.5, 10])
+        return _json.dumps(rows[::-1]).encode()
+
+    monkeypatch.setattr(data, "_get", fake_get)
+    now = 1_796_400_000_000 + 2 * 3_600_000 + 123  # 2 hours into a 4-hour candle
+    b = data.coinbase_candles("BTC-USD", 240, 10, now_ms=now)
+    assert b.minutes == 240 and len(b) == 10
+    assert (b.t % 14_400_000 == 0).all()
+    assert b.t[-1] + 14_400_000 <= now          # the forming 4-hour candle is left out
+    first_hour = b.t[-1]
+    assert b.o[-1] == 100 + (first_hour // 3_600_000) % 7
+    assert b.c[-1] == 100 + ((first_hour + 3 * 3_600_000) // 3_600_000) % 7 + 0.5
