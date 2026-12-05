@@ -237,7 +237,9 @@ class NyOpenBreakout(Strategy):
     name = "New York open range breakout"
     summary = ("Marks the high and low of the first minutes after the US stock market opens "
                "(9:30 New York time), then trades the first close outside that range.")
-    defaults = dict(range_min=15, stop="mid", rr=2.0, window_min=120, max_hold=120)
+    # open_min: session open in minutes after New York midnight. 570 = 9:30 stock open,
+    # 500 = 8:20 COMEX gold open, 180 = 3:00 New York (8:00 London open).
+    defaults = dict(range_min=15, stop="mid", rr=2.0, window_min=120, max_hold=120, open_min=570)
     grid = _grid(range_min=[15, 30], stop=["mid", "opposite"], rr=[1.0, 1.5, 2.0, 3.0])
     timeframes = (1, 5)
     warmup = 60
@@ -247,7 +249,7 @@ class NyOpenBreakout(Strategy):
         n = len(b)
         sig = _empty(n, p["max_hold"])
         mins, day, wd = ind.new_york_clock(b.t)
-        open_m = 570
+        open_m = p["open_min"]
         r_end = open_m + p["range_min"]
         tf = b.minutes
         h, l, c = b.h.tolist(), b.l.tolist(), b.c.tolist()
