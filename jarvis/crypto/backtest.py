@@ -158,6 +158,7 @@ def simulate(b: Bars, sig: Signals, long_only: bool = False, start: int = 0,
     step = b.minutes * 60_000
     ex_l = sig.exit_long.tolist() if sig.exit_long is not None else None
     ex_s = sig.exit_short.tolist() if sig.exit_short is not None else None
+    ep = sig.entry_price.tolist() if sig.entry_price is not None else None
     trades: list[Trade] = []
     free_from = start
     maker = entry == "limit"
@@ -169,11 +170,19 @@ def simulate(b: Bars, sig: Signals, long_only: bool = False, start: int = 0,
             continue
         stop, target = float(sig.stop[i]), float(sig.target[i])
         if maker:
-            px = c[i]
-            e = next((j for j in range(i + 1, min(n, i + 1 + limit_bars))
-                      if (l[j] < px if side > 0 else h[j] > px)), None)
+            poi = ep is not None and ep[i] == ep[i]
+            px = ep[i] if poi else c[i]
+            wait = (sig.limit_bars or limit_bars) if poi else limit_bars
+            e, last = None, min(n, i + 1 + wait) - 1
+            for j in range(i + 1, min(n, i + 1 + wait)):
+                if l[j] < px if side > 0 else h[j] > px:
+                    e = j
+                    break
+                if poi and not math.isnan(target) and (h[j] > target if side > 0 else l[j] < target):
+                    last = j  # the move reached the target without us: cancel
+                    break
             if e is None:
-                free_from = min(n, i + 1 + limit_bars) - 1  # order expired; look for new signals after it
+                free_from = last  # order expired or cancelled; look for new signals after it
                 continue
         else:
             e = i + 1

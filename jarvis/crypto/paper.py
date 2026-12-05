@@ -251,6 +251,7 @@ class PaperBot:
         o, h, l, c = bars.o.tolist(), bars.h.tolist(), bars.l.tolist(), bars.c.tolist()
         ex_l = sig.exit_long.tolist() if sig.exit_long is not None else None
         ex_s = sig.exit_short.tolist() if sig.exit_short is not None else None
+        ep = sig.entry_price.tolist() if sig.entry_price is not None else None
         for k in new:
             close_t = t[k] + s.step_ms
             self._roll_day(close_t)
@@ -262,6 +263,11 @@ class PaperBot:
                     cs["pending"] = None
                     self._open(coin, pend["side"], pend["price"], pend["stop"],
                                math.nan if pend["target"] is None else pend["target"], t[k], True)
+                elif pend.get("poi") and pend["target"] is not None and (
+                        h[k] > pend["target"] if pend["side"] > 0 else l[k] < pend["target"]):
+                    cs["pending"] = None
+                    self._event(self.state, f"{coin}: price reached the target before the limit order "
+                                            f"@ {pend['price']:,.4g} filled; order cancelled.", close_t)
                 else:
                     pend["bars_left"] -= 1
                     if pend["bars_left"] <= 0:
@@ -286,11 +292,14 @@ class PaperBot:
                 stop = float(sig.stop[k])
                 target = float(sig.target[k])
                 if s.entry == "limit":
-                    cs["pending"] = dict(side=side, price=c[k], stop=stop,
+                    poi = ep is not None and ep[k] == ep[k]
+                    px = ep[k] if poi else c[k]
+                    cs["pending"] = dict(side=side, price=px, stop=stop,
                                          target=None if math.isnan(target) else target,
-                                         bars_left=s.limit_bars, placed_t=close_t)
+                                         bars_left=(sig.limit_bars or s.limit_bars) if poi else s.limit_bars,
+                                         placed_t=close_t, poi=poi)
                     self._event(self.state, f"{coin}: {self.strategy.name} signal → limit "
-                                            f"{'buy' if side > 0 else 'sell'} @ {c[k]:,.4g}", close_t)
+                                            f"{'buy' if side > 0 else 'sell'} @ {px:,.4g}", close_t)
                 else:
                     if k < last_closed:
                         px, at = o[k + 1], t[k + 1]      # catching up: the next candle's open

@@ -27,6 +27,10 @@ class Signals:
     exit_long: np.ndarray | None = None   # close longs at the next open when True
     exit_short: np.ndarray | None = None  # close shorts at the next open when True
     be_at_r: float = 0.0        # move stop to breakeven after +be_at_r R (0 = off)
+    # Point-of-interest entries: with limit entries, rest the order at entry_price (not the
+    # signal close) for up to limit_bars bars, cancelled if price reaches the target first.
+    entry_price: np.ndarray | None = None
+    limit_bars: int = 0
 
 
 def _empty(n: int, max_hold: int) -> Signals:
@@ -276,6 +280,74 @@ class NyOpenBreakout(Strategy):
         return _finalize(sig, b)
 
 
+class OrbPoi(Strategy):
+    key = "orb_poi"
+    name = "Opening range breakout + POI retest"
+    summary = ("Marks the opening range, waits for a close outside it, then places a limit order back at a "
+               "point of interest (POI) left by the breakout: its fair value gap, its order block (the last "
+               "opposite candle before the push) or the broken range edge. Stop just beyond the POI.")
+    defaults = dict(open_min=570, range_min=15, poi="fvg", rr=2.0, window_min=180, wait_bars=24, max_hold=96)
+    grid = _grid(open_min=[180, 500, 570], range_min=[15, 30, 60], poi=["fvg", "ob", "level"], rr=[1.5, 2.0, 3.0])
+    timeframes = (5,)
+    warmup = 60
+
+    def signals(self, b: Bars) -> Signals:
+        p = self.params
+        n = len(b)
+        sig = _empty(n, p["max_hold"])
+        sig.entry_price = np.full(n, np.nan)
+        sig.limit_bars = int(p["wait_bars"])
+        mins, day, wd = ind.new_york_clock(b.t)
+        A = ind.atr(b, 14).tolist()
+        o, h, l, c = b.o.tolist(), b.h.tolist(), b.l.tolist(), b.c.tolist()
+        mins, day, wd = mins.tolist(), day.tolist(), wd.tolist()
+        open_m, tf = p["open_min"], b.minutes
+        r_end = open_m + p["range_min"]
+        cur, rh, rl, done = None, -np.inf, np.inf, False
+        nan = float("nan")
+        for i in range(n):
+            if day[i] != cur:
+                cur, rh, rl, done = day[i], -np.inf, np.inf, False
+            if wd[i] >= 5:
+                continue
+            m = mins[i]
+            if open_m <= m and m + tf <= r_end:
+                rh, rl = max(rh, h[i]), min(rl, l[i])
+                continue
+            if done or not np.isfinite(rh) or m < r_end or m >= r_end + p["window_min"]:
+                continue
+            if not (c[i] > rh or c[i] < rl):
+                continue
+            s = 1 if c[i] > rh else -1
+            done = True                       # one setup per session
+            buf = 0.1 * A[i] if A[i] == A[i] else 0.0
+            entry = stop = nan
+            lo = max(i - 12, 2)               # the breakout leg: up to 12 candles back
+            if p["poi"] == "level":
+                entry, stop = (rh if s > 0 else rl), (rh + rl) / 2
+            elif p["poi"] == "fvg":
+                for k in range(i, lo - 1, -1):    # newest gap first
+                    if s > 0 and l[k] > h[k - 2]:
+                        entry, stop = l[k], min(l[k - 2], l[k - 1]) - buf
+                        break
+                    if s < 0 and h[k] < l[k - 2]:
+                        entry, stop = h[k], max(h[k - 2], h[k - 1]) + buf
+                        break
+            else:                                 # order block
+                for k in range(i - 1, lo - 1, -1):
+                    if s > 0 and c[k] < o[k]:
+                        entry, stop = h[k], l[k] - buf
+                        break
+                    if s < 0 and c[k] > o[k]:
+                        entry, stop = l[k], h[k] + buf
+                        break
+            if entry != entry or s * (c[i] - entry) <= 0 or s * (entry - stop) <= 0:
+                continue                          # needs a pullback to the POI and a valid stop
+            sig.side[i], sig.entry_price[i], sig.stop[i] = s, entry, stop
+            sig.target[i] = entry + s * p["rr"] * abs(entry - stop)
+        return _finalize(sig, b)
+
+
 class IctSweepMss(Strategy):
     """Port of the FlowEdge ICT engine used for XAUUSD (lib/backtest/ict.ts)."""
 
@@ -431,7 +503,7 @@ class TrendBreakout(Strategy):
 STRATEGIES: dict[str, type[Strategy]] = {
     cls.key: cls
     for cls in (EmaPullback, VwapReversion, BollingerRsi, Rsi2Trend, DonchianBreakout,
-                SqueezeBreakout, NyOpenBreakout, IctSweepMss, SupertrendFlip, TrendBreakout)
+                SqueezeBreakout, NyOpenBreakout, IctSweepMss, SupertrendFlip, TrendBreakout, OrbPoi)
 }
 
 

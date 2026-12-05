@@ -258,3 +258,34 @@ def test_coinbase_builds_four_hour_candles_from_hourly(monkeypatch):
     first_hour = b.t[-1]
     assert b.o[-1] == 100 + (first_hour // 3_600_000) % 7
     assert b.c[-1] == 100 + ((first_hour + 3 * 3_600_000) // 3_600_000) % 7 + 0.5
+
+
+def test_orb_poi_limit_waits_at_the_poi_and_paper_bot_matches(tmp_path: Path, monkeypatch):
+    b = random_walk(9000, minutes=5, seed=5)
+    strat = build("orb_poi", open_min=570, range_min=15, poi="fvg", rr=2.0)
+    sig = strat.signals(b)
+    trades = simulate(b, sig, entry="limit")
+    assert trades, "no ORB+POI trades in the sample"
+    for t in trades:  # every fill is at the POI price of its signal, never at the signal close
+        i = int(np.searchsorted(b.t, t.entry_t)) - 1
+        k = max(j for j in np.flatnonzero(sig.side) if j <= i)
+        assert t.entry == pytest.approx(sig.entry_price[k])
+
+    step = 5 * 60_000
+
+    def candles(product, minutes, count, now_ms=None):
+        k = int(np.searchsorted(b.t, now_ms // step * step))
+        return b.slice(max(0, k - count), k)
+
+    monkeypatch.setitem(paper_mod.MARKETS, "TEST", ("TEST", "TEST"))
+    s = BotSettings(strategy="orb_poi", params=strat.params, timeframe=5, entry="limit", coins=["TEST"],
+                    daily_loss_limit_pct=1000, history_bars=1000)
+    bot = PaperBot(s, state_path=tmp_path / "state.json", candles=candles, price=lambda p: math.nan)
+    start = 1500
+    for k in range(start, len(b)):
+        bot.step_coin("TEST", int(b.t[k]) + 5_000)
+    live = [(t["entry_t"], t["exit_t"], t["reason"], round(t["exit"], 9)) for t in bot.state["trades"]]
+    bt = [(t.entry_t, t.exit_t, t.reason, round(t.exit, 9))
+          for t in simulate(b, sig, entry="limit", start=start - 1)
+          if t.entry_t > int(b.t[start - 1]) and t.reason != "end" and t.exit_t <= int(b.t[-1])]
+    assert live and live == bt[:len(live)]
