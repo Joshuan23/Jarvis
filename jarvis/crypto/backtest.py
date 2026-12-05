@@ -39,6 +39,7 @@ FEE_LEVELS = {
     "perps": Fees(maker=0.0000, taker=0.0003, slippage=0.0001),   # US perp-style futures / low-fee venues
     "active": Fees(maker=0.0010, taker=0.0020, slippage=0.0001),  # spot at a mid volume tier
     "retail": Fees(maker=0.0040, taker=0.0060, slippage=0.0001),  # spot at Coinbase's entry tier
+    "cfd": Fees(maker=0.0001, taker=0.0001, slippage=0.00005),    # gold/index CFD: ~0.02% spread round trip
 }
 
 

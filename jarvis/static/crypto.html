@@ -82,17 +82,29 @@
   ul { margin: 6px 0; padding-left: 20px; }
   li { margin: 3px 0; }
   [hidden] { display: none !important; }
+
+  .tabs { display: flex; gap: 4px; align-self: flex-start; background: #070e17; border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+  .tabs button { border: none; background: none; color: var(--muted); font: inherit; font-size: 14px; padding: 6px 18px; border-radius: 8px; cursor: pointer; min-height: 36px; }
+  .tabs button:hover { color: var(--text); }
+  .tabs button[aria-selected="true"] { background: var(--accent); color: #022; font-weight: 600; }
+  tr.chosen td { font-weight: 600; }
+  tr.chosen td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 </style>
 </head>
 <body>
 <header>
-  <h1>J.A.R.V.I.S.<span>Crypto</span></h1>
+  <h1>J.A.R.V.I.S.<span id="pageName">Crypto</span></h1>
   <span class="grow"></span>
   <a href="/charts">Charts</a>
   <a href="/">Chat</a>
 </header>
 
 <div class="wrap">
+  <nav class="tabs" role="tablist" aria-label="Paper bots">
+    <button role="tab" data-bot="crypto" aria-selected="true">Crypto</button>
+    <button role="tab" data-bot="gold" aria-selected="false">Gold</button>
+  </nav>
+
   <section class="card">
     <div class="row">
       <h2 style="margin:0">Paper trading bot</h2>
@@ -102,6 +114,7 @@
       <button class="btn ghost" id="resetBtn" hidden>Reset account</button>
     </div>
     <p class="small" id="strategyLine"></p>
+    <div class="note" id="marketBox" hidden></div>
     <div class="tiles">
       <div class="tile"><div class="k">Balance</div><div class="v" id="tBal">—</div><div class="s" id="tStart"></div></div>
       <div class="tile"><div class="k">Total P&amp;L</div><div class="v" id="tPnl">—</div><div class="s" id="tPnlPct"></div></div>
@@ -122,7 +135,7 @@
   <section class="card">
     <h2>Open positions</h2>
     <div class="tbl" id="positions"></div>
-    <div id="pendingWrap" hidden><h3>Waiting limit orders</h3><div class="tbl" id="pending"></div></div>
+    <div id="pendingWrap" hidden><h3>Waiting orders</h3><div class="tbl" id="pending"></div></div>
   </section>
 
   <section class="card">
@@ -150,13 +163,31 @@
     <details><summary>Month by month, coins, fees and long-only</summary><div id="rMore"></div></details>
   </section>
 
-  <p class="small" style="text-align:center">Paper trading with pretend money on live Coinbase prices. Backtests are not guarantees: results change with market conditions. Educational use, not financial advice.</p>
+  <section class="card" id="goldResearch" hidden>
+    <h2>Why this setup</h2>
+    <p id="gIntro"></p>
+    <div class="tiles" id="gTiles"></div>
+    <h3>Backtest: a $10,000 paper account</h3>
+    <div class="chart" id="gChart"></div>
+    <p class="small" id="gCurveNote"></p>
+    <div class="note" id="gCaveats"></div>
+    <h3>A high win rate is a choice: same entries, different stop and target</h3>
+    <p class="small">Every row takes exactly the same trades. Only the stop distance and the profit target change, measured against the distance to the Supertrend line.</p>
+    <div class="tbl" id="gTradeoff"></div>
+    <h3>Year by year</h3>
+    <div class="tbl" id="gYears"></div>
+    <details><summary>Risk per trade, longs vs shorts, and costs</summary><div id="gMore"></div></details>
+  </section>
+
+  <p class="small" style="text-align:center" id="footNote">Paper trading with pretend money on live Coinbase prices. Backtests are not guarantees: results change with market conditions. Educational use, not financial advice.</p>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 let password = "";
 let status = null;
+let BOT = location.pathname.startsWith("/gold") || location.hash === "#gold" ? "gold" : "crypto";
+let research = {};
 function store(k, v) { try { localStorage.setItem(k, v); } catch {} }
 function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
 
@@ -182,6 +213,10 @@ const px = (x) => x == null ? "—" : Number(x).toLocaleString(undefined, { maxi
 const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "2-digit" });
+const tfWords = (min) => min % 60 === 0 ? `${min / 60}-hour` : `${min}-minute`;
+const dur = (min) => min >= 1440 ? Math.floor(min / 1440) + "d " + Math.floor(min % 1440 / 60) + "h" : min >= 60 ? Math.floor(min / 60) + "h " + (min % 60) + "m" : min + "m";
+const monthYear = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString(undefined, { month: "long", year: "numeric" });
+const winPct = (x) => x == null ? "—" : (x * 100).toFixed(0) + "%";
 function setText(id, text, klass) { const el = $(id); el.textContent = text; el.className = el.className.replace(/\b(pos|neg)\b/g, "").trim() + (klass ? " " + klass : ""); }
 
 function table(el, cols, rows, empty) {
@@ -269,8 +304,11 @@ function render(s) {
   $("pauseBtn").hidden = s.mode !== "on"; $("resetBtn").hidden = s.mode !== "on";
   $("pauseBtn").textContent = s.paused ? "Resume" : "Pause";
   const st = s.strategy, set = s.settings;
-  const feeWords = { perps: "low futures-style fees", active: "mid-tier spot fees", retail: "entry-level spot fees" }[set.fee_level] || set.fee_level;
-  $("strategyLine").textContent = `${st.name} · ${st.timeframe}-minute candles · ${st.entry === "limit" ? "limit-order entries" : "market entries"} · ${set.coins.join(", ")} · risks ${set.risk_pct}% per trade · ${set.long_only ? "long only" : "long & short"} · ${feeWords} (${(set.fees.taker * 100).toFixed(2)}% taker)`;
+  const feeWords = { perps: "low futures-style fees", active: "mid-tier spot fees", retail: "entry-level spot fees", cfd: "gold CFD-style costs" }[set.fee_level] || set.fee_level;
+  const gold = s.bot === "gold";
+  $("marketBox").hidden = !(s.market_hours && !s.market_open);
+  $("marketBox").textContent = "The gold market is closed right now. It trades Sunday 6pm to Friday 5pm New York time, with a 5–6pm break each day. The bot waits and acts on the first candle after it reopens.";
+  $("strategyLine").textContent = `${st.name} · ${tfWords(st.timeframe)} candles · ${st.entry === "limit" ? "limit-order entries" : "market entries"} · ${set.coins.join(", ")} · risks ${set.risk_pct}% per trade · ${set.long_only ? "long only" : "long & short"} · ${feeWords} (${(set.fees.taker * 100).toFixed(2)}% taker)`;
   setText("tBal", usd(s.balance)); $("tStart").textContent = "started with " + usd(set.start_balance);
   setText("tPnl", usd(s.pnl_total, true), cls(s.pnl_total)); $("tPnlPct").textContent = pct(s.pnl_total_pct, 2);
   setText("tToday", usd(s.pnl_today, true), cls(s.pnl_today)); $("tTodayS").textContent = s.halted_today ? "daily loss limit hit" : `limit −${set.daily_loss_limit_pct}%`;
@@ -284,23 +322,26 @@ function render(s) {
   if (pts.length >= 2) pts.push([Date.now(), s.balance]);
   const drew = pts.length >= 3 && lineChart($("eqChart"), pts, (v, axis) => axis ? "$" + Math.round(v).toLocaleString() : usd(v), (x, full) => full ? when(x) : day(x));
   $("eqChart").hidden = !drew;
-  $("eqNote").textContent = drew ? "Closed-trade balance over time; open trades are not included." :
+  $("eqNote").textContent = drew ? "Closed-trade balance over time; open trades are not included." : gold ?
+    "The line appears after the first trade closes. In the backtest this setup traded gold about 20 times a year (one every two or three weeks) and held each trade for about a week, so expect quiet weeks." :
     "The line appears after the first trade closes. In the backtest this strategy averaged about 2 trades a day across 4 coins, so expect some quiet hours.";
 
   table($("positions"), [
-    { h: "Coin", k: "coin" }, { h: "Side", f: r => r.side, c: r => r.side === "long" ? "pos" : "neg" },
+    { h: gold ? "Market" : "Coin", k: "coin" }, { h: "Side", f: r => r.side, c: r => r.side === "long" ? "pos" : "neg" },
     { h: "Size", f: r => px(r.qty) }, { h: "Entry", f: r => px(r.entry) }, { h: "Now", f: r => px(r.price) },
     { h: "Stop", f: r => px(r.stop) }, { h: "Target", f: r => px(r.target) },
     { h: "Open P&L", f: r => usd(r.unrealized, true), c: r => cls(r.unrealized) },
-    { h: "Time left", f: r => { const m = (r.max_hold - r.bars_held) * st.timeframe; return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m"; } },
+    { h: "Time left", f: r => dur((r.max_hold - r.bars_held) * st.timeframe) },
   ], s.positions, "No open trades. The bot is waiting for a setup.");
   $("pendingWrap").hidden = !s.pending.length;
   table($("pending"), [
-    { h: "Coin", k: "coin" }, { h: "Order", f: r => "limit " + r.side }, { h: "Price", f: r => px(r.price) },
-    { h: "Stop", f: r => px(r.stop) }, { h: "Target", f: r => px(r.target) }, { h: "Expires in", f: r => r.bars_left * st.timeframe + " min" },
+    { h: gold ? "Market" : "Coin", k: "coin" }, { h: "Order", f: r => r.market ? r.side + " at the open" : "limit " + r.side },
+    { h: "Price", f: r => r.market ? "next open" : px(r.price) },
+    { h: "Stop", f: r => px(r.stop) }, { h: "Target", f: r => px(r.target) },
+    { h: "Expires in", f: r => r.market ? "when gold reopens" : dur(r.bars_left * st.timeframe) },
   ], s.pending, "");
   table($("trades"), [
-    { h: "Closed", f: r => when(r.exit_t) }, { h: "Coin", k: "symbol" }, { h: "Side", f: r => r.side > 0 ? "long" : "short" },
+    { h: "Closed", f: r => when(r.exit_t) }, { h: gold ? "Market" : "Coin", k: "symbol" }, { h: "Side", f: r => r.side > 0 ? "long" : "short" },
     { h: "Entry", f: r => px(r.entry) }, { h: "Exit", f: r => px(r.exit) }, { h: "Why", f: r => NAMES[r.reason] || r.reason, l: true },
     { h: "R", f: r => rr(r.r), c: r => cls(r.r) }, { h: "P&L", f: r => usd(r.pnl, true), c: r => cls(r.pnl) },
   ], s.trades, "No closed trades yet.");
@@ -313,14 +354,15 @@ function render(s) {
 }
 
 async function refresh() {
-  try { render(await api("/api/crypto/status")); }
-  catch (e) { $("state").className = "pill off"; $("state").lastElementChild.textContent = "Can't reach Jarvis"; }
+  const bot = BOT;
+  try { const s = await api(`/api/${bot}/status`); if (bot === BOT) render(s); }
+  catch (e) { if (bot === BOT) { $("state").className = "pill off"; $("state").lastElementChild.textContent = "Can't reach Jarvis"; } }
 }
 
-$("pauseBtn").onclick = async () => { await api("/api/crypto/control", { action: status.paused ? "resume" : "pause" }); refresh(); };
+$("pauseBtn").onclick = async () => { await api(`/api/${BOT}/control`, { action: status.paused ? "resume" : "pause" }); refresh(); };
 $("resetBtn").onclick = async () => {
-  if (!confirm("Reset the paper account? This closes the books on every paper trade and starts over with the starting balance.")) return;
-  await api("/api/crypto/control", { action: "reset" }); refresh();
+  if (!confirm(`Reset the ${BOT} paper account? This closes the books on every paper trade and starts over with the starting balance.`)) return;
+  await api(`/api/${BOT}/control`, { action: "reset" }); refresh();
 };
 
 // ── research ────────────────────────────────────────────────────────
@@ -413,11 +455,102 @@ function renderResearch(r) {
   ], "");
 }
 
+// ── gold research ───────────────────────────────────────────────────
+function goldTable(parent, title, cols, rows) {
+  if (title) { const h = document.createElement("h3"); h.textContent = title; parent.appendChild(h); }
+  const d = document.createElement("div"); d.className = "tbl"; parent.appendChild(d);
+  table(d, cols, rows, "");
+}
+
+function renderGold(r) {
+  if (!r || !r.full) return;
+  $("goldResearch").hidden = false;
+  const f = r.full, a = r.after, d = r.data, fee = r.fees;
+  const years = (new Date(d.end) - new Date(d.start)) / (365.25 * 864e5);
+  $("gIntro").textContent = `${r.name}. ${r.summary} Tested on gold from ${monthYear(d.start)} to ${monthYear(d.end)}, on 4-hour candles built only from the hours gold actually trades.`;
+  const t = $("gTiles"); t.textContent = "";
+  tile(t, "Win rate", winPct(f.win_rate), `needs ${winPct(r.breakeven_win_rate)} to break even`);
+  tile(t, "Return", pct(f.ret_pct), "risking 0.5% per trade", cls(f.ret_pct));
+  tile(t, "Worst drawdown", "−" + f.max_dd_pct.toFixed(1) + "%", "peak to trough");
+  tile(t, "Trades", String(f.trades), `about ${Math.round(f.trades / years)} a year`);
+  tile(t, `Since ${new Date(d.split).getFullYear()}`, pct(a.ret_pct), `${a.trades} trades, ${winPct(a.win_rate)} won`, cls(a.ret_pct));
+  lineChart($("gChart"), r.equity_curve.map(([x, v]) => [x, v * 10000]),
+    (v, axis) => axis ? "$" + Math.round(v).toLocaleString() : usd(v), (x, full) => day(x));
+  $("gCurveNote").textContent = `Risking 0.5% of the account per trade, after costs like a low-spread gold CFD broker: ${(fee.taker * 100).toFixed(2)}% per side plus ${(fee.slippage * 100).toFixed(3)}% slippage. Prices: ${d.source}.`;
+  const cav = $("gCaveats"); cav.textContent = "";
+  const b = document.createElement("b"); b.textContent = "Read before trusting it:"; cav.appendChild(b);
+  const ul = document.createElement("ul"); cav.appendChild(ul);
+  const lg = r.by_side.long, sh = r.by_side.short, act = r.other_fees.active, ret = r.other_fees.retail;
+  for (const line of [
+    `Wins are small and losses are big. The average win was ${rr(r.avg_win_r)} and the average loss −${r.avg_loss_r.toFixed(2)}R, so it needs to win at least ${winPct(r.breakeven_win_rate)} of trades just to break even. It won ${winPct(f.win_rate)}; the margin is real but thin. The longest losing streak was ${r.longest_losing_streak} trades.`,
+    `A higher win rate earned less, not more. With the normal stop and a target twice as far, it won only ${winPct(r.tradeoff[0].win_rate)} of trades but made ${pct(r.tradeoff[0].ret_pct)} (table below). This version trades return for a smoother ride.`,
+    `Costs matter. Like a gold CFD it made ${pct(f.ret_pct)}. Buying PAXG on Coinbase at mid-tier fees it made ${pct(act.ret_pct)}, and at entry-level fees it lost money (${pct(ret.ret_pct)}).`,
+    `Most of the profit came from longs (${pct(lg.ret_pct)} vs ${pct(sh.ret_pct)} from shorts) while gold climbed from 2023 to early 2026. The entry settings were picked on 2022–24 data, but the wider stop and closer target were picked after seeing every year, so even the ${new Date(d.split).getFullYear()}+ results are not fully unseen.`,
+    `Prices come from PAXG, a token backed by gold that tracks XAUUSD closely but not perfectly. Let it run on paper for a few months before thinking about real money: about ${Math.round(f.trades / years)} trades a year means it takes a while to learn anything.`,
+  ]) { const li = document.createElement("li"); li.textContent = line; ul.appendChild(li); }
+
+  table($("gTradeoff"), [
+    { h: "Stop", f: x => x.stop_mult + "× line distance", l: true }, { h: "Target", f: x => x.rr + "×" },
+    { h: "Win rate", f: x => winPct(x.win_rate) }, { h: "Trades", f: x => x.trades },
+    { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) }, { h: "Worst drawdown", f: x => "−" + x.max_dd_pct.toFixed(1) + "%" },
+    { h: "", f: x => x.chosen ? "← the bot" : "", l: true },
+  ], r.tradeoff.map(x => ({ ...x, _class: x.chosen ? "chosen" : "" })), "");
+  table($("gYears"), [
+    { h: "Year", k: "y" }, { h: "Trades", f: x => x.trades }, { h: "Win rate", f: x => winPct(x.win_rate) },
+    { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) }, { h: "Worst drawdown", f: x => "−" + x.max_dd_pct.toFixed(1) + "%" },
+    { h: "Gold price", f: x => pct(x.gold), c: x => cls(x.gold) },
+  ], Object.entries(r.years).map(([y, v]) => ({ y, ...v, gold: r.gold_price_years[y] })), "");
+
+  const m = $("gMore"); m.textContent = "";
+  goldTable(m, "Risk per trade (same trades)", [
+    { h: "Risk per trade", f: x => x.k + "%", l: true }, { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) },
+    { h: "Worst drawdown", f: x => "−" + x.max_dd_pct.toFixed(1) + "%" },
+  ], Object.entries(r.risk_levels).map(([k, v]) => ({ k, ...v })));
+  goldTable(m, "Longs vs shorts", [
+    { h: "Side", k: "n", l: true }, { h: "Trades", f: x => x.trades }, { h: "Win rate", f: x => winPct(x.win_rate) },
+    { h: "Avg/trade", f: x => rr(x.avg_r), c: x => cls(x.avg_r) }, { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) },
+  ], [{ n: "Longs", ...lg }, { n: "Shorts", ...sh }]);
+  goldTable(m, "Costs", [
+    { h: "How you trade it", k: "n", l: true }, { h: "Win rate", f: x => winPct(x.win_rate) },
+    { h: "Avg/trade", f: x => rr(x.avg_r), c: x => cls(x.avg_r) }, { h: "Return", f: x => pct(x.ret_pct), c: x => cls(x.ret_pct) },
+  ], [{ n: "Gold CFD, low spread (the bot)", ...f }, { n: "PAXG on Coinbase, mid-tier fees", ...act }, { n: "PAXG on Coinbase, entry-level fees", ...ret }]);
+}
+
+// ── tabs ────────────────────────────────────────────────────────────
+async function loadResearch() {
+  const bot = BOT;
+  $("research").hidden = bot !== "crypto" || $("research").hidden;
+  $("goldResearch").hidden = bot !== "gold" || $("goldResearch").hidden;
+  try {
+    research[bot] = research[bot] || await api(`/api/${bot}/research`);
+    if (bot !== BOT) return;
+    if (bot === "gold") renderGold(research[bot]); else renderResearch(research[bot]);
+  } catch {}
+}
+
+function show(bot) {
+  BOT = bot;
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.bot === bot));
+  const name = bot === "gold" ? "Gold" : "Crypto";
+  $("pageName").textContent = name; document.title = "Jarvis " + name;
+  $("footNote").textContent = bot === "gold"
+    ? "Paper trading with pretend money on live gold prices (PAXG on Coinbase), only while the gold market is open. Backtests are not guarantees: results change with market conditions. Educational use, not financial advice."
+    : "Paper trading with pretend money on live Coinbase prices. Backtests are not guarantees: results change with market conditions. Educational use, not financial advice.";
+  status = null;
+  $("research").hidden = true; $("goldResearch").hidden = true;
+  refresh(); loadResearch();
+}
+
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
+  if (b.dataset.bot === BOT) return;
+  history.replaceState(null, "", "/" + b.dataset.bot);
+  show(b.dataset.bot);
+};
+
 password = load("jarvisPassword") || "";
-refresh();
+show(BOT);
 setInterval(refresh, 30000);
-api("/api/crypto/research").then(renderResearch).catch(() => {});
-let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (status) render(status); api("/api/crypto/research").then(renderResearch).catch(() => {}); }, 300); });
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (status) render(status); loadResearch(); }, 300); });
 </script>
 </body>
 </html>

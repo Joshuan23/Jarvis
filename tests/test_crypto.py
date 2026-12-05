@@ -289,3 +289,76 @@ def test_orb_poi_limit_waits_at_the_poi_and_paper_bot_matches(tmp_path: Path, mo
           for t in simulate(b, sig, entry="limit", start=start - 1)
           if t.entry_t > int(b.t[start - 1]) and t.reason != "end" and t.exit_t <= int(b.t[-1])]
     assert live and live == bt[:len(live)]
+
+
+def test_gold_bot_trades_gold_hours_like_the_backtest(tmp_path: Path):
+    from jarvis.crypto.gold import SETUP, market_hours_only
+
+    h = random_walk(26000, minutes=60, seed=3)   # hourly prices around the clock, like Coinbase's PAXG
+    hour = 3_600_000
+    clock = {"now": 0}
+
+    def candles(product, minutes, count, now_ms=None):
+        assert minutes == 60
+        k = int(np.searchsorted(h.t, now_ms // hour * hour))
+        return h.slice(max(0, k - count), k)
+
+    def price(product):  # a market order placed right after a candle closes fills at the next open
+        return float(h.o[int(np.searchsorted(h.t, clock["now"] // hour * hour))])
+
+    s = BotSettings.gold_from_env()
+    assert (s.coins, s.fee_level, s.market_hours, s.timeframe) == (["GOLD"], "cfd", "gold", 240)
+    s.daily_loss_limit_pct = 1000
+    bot = PaperBot(s, state_path=tmp_path / "gold.json", candles=candles, price=price)
+    start = 8000
+    for k in range(start, len(h)):
+        if h.t[k] % (4 * hour) == 0:             # 4-hour candles close on these hours
+            clock["now"] = int(h.t[k]) + 5_000
+            bot.step_coin("GOLD", clock["now"])
+
+    b4 = resample(market_hours_only(h), 240)
+    j0 = int(np.searchsorted(b4.t + 240 * 60_000, int(h.t[start]), side="right")) - 1  # the bot's first candle
+    sig = build(SETUP["strategy"], **SETUP["params"]).signals(b4)
+    bt = [(t.side, round(t.entry, 9), t.exit_t, t.reason, round(t.exit, 9))
+          for t in simulate(b4, sig, entry="market", start=j0)
+          if t.entry_t > int(b4.t[j0]) and t.reason != "end" and t.exit_t <= int(h.t[-1])]
+    live = [(t["side"], round(t["entry"], 9), t["exit_t"], t["reason"], round(t["exit"], 9))
+            for t in bot.state["trades"]]
+    assert len(live) >= 10
+    assert live == bt[:len(live)] and len(bt) - len(live) <= 1
+
+
+def test_gold_signal_at_the_friday_close_fills_at_sunday_open(tmp_path: Path):
+    from datetime import datetime, timezone
+
+    from jarvis.crypto.indicators import gold_market_open
+    from jarvis.crypto.strategies import _empty
+
+    h = random_walk(3000, minutes=60, seed=3)
+    hour = 3_600_000
+
+    def candles(product, minutes, count, now_ms=None):
+        k = int(np.searchsorted(h.t, now_ms // hour * hour))
+        return h.slice(max(0, k - count), k)
+
+    def buy_on_last_candle(b):
+        sig = _empty(len(b), 240)
+        sig.side[-1], sig.stop[-1], sig.target[-1] = 1, b.c[-1] * 0.5, b.c[-1] * 2
+        return sig
+
+    s = BotSettings.gold_from_env()
+    s.history_bars = 300
+    bot = PaperBot(s, state_path=tmp_path / "gold.json", candles=candles,
+                   price=lambda p: pytest.fail("gold is shut: there is no live price to trade at"))
+    bot.strategy.signals = buy_on_last_candle
+    saturday = next(int(t) for t in h.t[2000:] if t % (24 * hour) == 0
+                    and datetime.fromtimestamp(t / 1000, timezone.utc).weekday() == 5)
+    bot.step_coin("GOLD", saturday + 5_000)          # Friday's last candle has just closed
+    pend = bot.state["coins"]["GOLD"]["pending"]
+    assert pend and pend["market"] and bot.state["coins"]["GOLD"]["position"] is None
+    assert bot.status(live_prices=False)["pending"][0]["market"]
+    reopen = next(k for k in range(len(h)) if h.t[k] > saturday and gold_market_open(h.t[k:k + 1])[0])
+    monday = saturday + 2 * 24 * hour
+    bot.step_coin("GOLD", monday + 5_000)            # the first candle of the new week has closed
+    pos = bot.state["coins"]["GOLD"]["position"]
+    assert pos and pos["entry"] == pytest.approx(h.o[reopen])     # the open of the first hour gold trades again

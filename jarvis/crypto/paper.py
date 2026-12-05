@@ -21,13 +21,19 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+
 from .backtest import FEE_LEVELS, Fees, Position, Trade
 from .data import MARKETS, DataError, coinbase_candles, coinbase_price
+from .indicators import Bars, gold_market_open, resample
 from .strategies import STRATEGIES, build
 
 DATA_DIR = Path(os.environ.get("JARVIS_DATA_DIR", Path.home() / ".jarvis")) / "crypto"
 STATE_PATH = DATA_DIR / "paper_state.json"
 LOCK_PATH = DATA_DIR / "bot.lock"
+GOLD_STATE_PATH = DATA_DIR / "gold_state.json"
+GOLD_LOCK_PATH = DATA_DIR / "gold.lock"
+MARKET_HOURS = {"gold": gold_market_open}   # markets that close; crypto trades around the clock
 BUNDLED_RESEARCH = Path(__file__).parent / "research_results.json"
 USER_RESEARCH = DATA_DIR / "research.json"
 
@@ -61,6 +67,10 @@ class BotSettings:
     daily_loss_limit_pct: float = 2.0
     history_bars: int = 1000
     limit_bars: int = 3
+    market_hours: str = ""           # "" = 24/7, "gold" = only while gold trades
+    bot: str = "crypto"              # which bot this is (crypto | gold)
+    name: str = ""                   # display name and summary, if not the strategy's own
+    summary: str = ""
 
     @classmethod
     def from_env(cls) -> "BotSettings":
@@ -79,6 +89,26 @@ class BotSettings:
             s.fee_level = "perps"
         s.long_only = _env("LONG_ONLY", "false").lower() in ("1", "true", "yes", "on")
         s.daily_loss_limit_pct = float(_env("DAILY_LOSS_LIMIT_PCT", str(s.daily_loss_limit_pct)))
+        return s
+
+    @classmethod
+    def gold_from_env(cls) -> "BotSettings":
+        """The gold bot: the high win-rate Supertrend setup on PAXG prices, gold market hours only."""
+        from .gold import SETUP
+
+        def env(name: str, default: str) -> str:
+            return os.environ.get(f"JARVIS_GOLD_{name}", default).strip()
+
+        from .gold import NAME, SUMMARY
+        s = cls(strategy=SETUP["strategy"], params=dict(SETUP["params"]), timeframe=SETUP["timeframe"],
+                entry=SETUP["entry"], coins=["GOLD"], fee_level="cfd", market_hours="gold", bot="gold",
+                name=NAME, summary=SUMMARY)
+        s.start_balance = float(env("BALANCE", "10000"))
+        s.risk_pct = float(env("RISK_PCT", "0.5"))
+        s.fee_level = env("FEES", "cfd").lower()
+        if s.fee_level not in FEE_LEVELS:
+            s.fee_level = "cfd"
+        s.daily_loss_limit_pct = float(env("DAILY_LOSS_LIMIT_PCT", "2"))
         return s
 
     @property
@@ -232,12 +262,31 @@ class PaperBot:
             return False
         return True
 
+    def market_open(self, t_ms: int) -> bool:
+        f = MARKET_HOURS.get(self.settings.market_hours)
+        return True if f is None else bool(f(np.array([t_ms]))[0])
+
+    def _bars(self, product: str, now: int) -> Bars:
+        s = self.settings
+        f = MARKET_HOURS.get(s.market_hours)
+        if f is None:
+            return self.candles(product, s.timeframe, s.history_bars, now_ms=now)
+        # Build candles from hourly ones, leaving out the hours the market is closed,
+        # exactly as the backtest did.
+        count = int(s.history_bars * s.timeframe / 60 / 0.65) + s.timeframe // 60
+        raw = self.candles(product, 60, count, now_ms=now)
+        k = np.flatnonzero(f(raw.t))
+        big = resample(Bars(raw.t[k], raw.o[k], raw.h[k], raw.l[k], raw.c[k], raw.v[k], 60, raw.symbol), s.timeframe)
+        hour = now // 3_600_000 * 3_600_000
+        n = int(np.searchsorted(big.t + s.step_ms, hour, side="right"))  # only candles that have fully closed
+        return big.slice(max(0, n - s.history_bars), n)
+
     def step_coin(self, coin: str, now: int | None = None) -> None:
         """Process every candle of `coin` that closed since the last run."""
         s = self.settings
         now = now or _now_ms()
         product = MARKETS[coin][0]
-        bars = self.candles(product, s.timeframe, s.history_bars, now_ms=now)
+        bars = self._bars(product, now)
         sig = self.strategy.signals(bars)
         self._max_hold = sig.max_hold
         self._be_at_r = sig.be_at_r
@@ -257,7 +306,15 @@ class PaperBot:
             self._roll_day(close_t)
             # 1. pending limit order
             pend = cs["pending"]
-            if pend and not cs["position"]:
+            if pend and not cs["position"] and pend.get("market"):
+                cs["pending"] = None
+                side_, stop_ = pend["side"], pend["stop"]
+                tgt_ = math.nan if pend["target"] is None else pend["target"]
+                if side_ * (o[k] - stop_) > 0 and (math.isnan(tgt_) or side_ * (tgt_ - o[k]) > 0):
+                    self._open(coin, side_, o[k], stop_, tgt_, t[k], False)
+                else:
+                    self._event(self.state, f"{coin}: the market opened past the stop or target; order skipped.", t[k])
+            elif pend and not cs["position"]:
                 filled = l[k] < pend["price"] if pend["side"] > 0 else h[k] > pend["price"]
                 if filled:
                     cs["pending"] = None
@@ -300,11 +357,18 @@ class PaperBot:
                                          placed_t=close_t, poi=poi)
                     self._event(self.state, f"{coin}: {self.strategy.name} signal → limit "
                                             f"{'buy' if side > 0 else 'sell'} @ {px:,.4g}", close_t)
+                elif k < last_closed:
+                    px, at = o[k + 1], t[k + 1]          # catching up: the next candle's open
+                    if side * (px - stop) > 0 and (math.isnan(target) or side * (target - px) > 0):
+                        self._open(coin, side, px, stop, target, at, False)
+                elif not self.market_open(close_t):
+                    # the market is closed now: buy or sell at the next candle's open, as the backtest does
+                    cs["pending"] = dict(side=side, price=None, stop=stop, target=None if math.isnan(target) else target,
+                                         bars_left=1, placed_t=close_t, market=True)
+                    self._event(self.state, f"{coin}: {self.strategy.name} signal while the market is closed → "
+                                            f"{'buy' if side > 0 else 'sell'} at the next open", close_t)
                 else:
-                    if k < last_closed:
-                        px, at = o[k + 1], t[k + 1]      # catching up: the next candle's open
-                    else:
-                        px, at = self.price(product), _now_ms()
+                    px, at = self.price(product), _now_ms()
                     if side * (px - stop) > 0 and (math.isnan(target) or side * (target - px) > 0):
                         self._open(coin, side, px, stop, target, at, False)
             cs["last_bar"] = t[k]
@@ -359,16 +423,20 @@ class PaperBot:
                                   entry=p["entry"], stop=p["stop"], target=p["target"], price=px,
                                   unrealized=None if u is None else round(u, 2), opened=p["entry_t"],
                                   bars_held=p["bars_held"], max_hold=p["max_hold"]))
-        pending = [dict(coin=c, side="buy" if cs["pending"]["side"] > 0 else "sell", **{
+        pending = [dict(coin=c, side="buy" if cs["pending"]["side"] > 0 else "sell",
+                        market=bool(cs["pending"].get("market")), **{
             k: cs["pending"][k] for k in ("price", "stop", "target", "bars_left", "placed_t")})
             for c, cs in st["coins"].items() if cs.get("pending")]
         trades = st["trades"]
         wins = [x for x in trades if x["pnl"] > 0]
         strat = STRATEGIES[s.strategy]
         return dict(
+            bot=s.bot,
+            market_hours=s.market_hours,
+            market_open=self.market_open(_now_ms()),
             running=True,
             paused=st["paused"],
-            strategy=dict(key=s.strategy, name=strat.name, summary=strat.summary, params=s.params,
+            strategy=dict(key=s.strategy, name=s.name or strat.name, summary=s.summary or strat.summary, params=s.params,
                           timeframe=s.timeframe, entry=s.entry),
             settings=dict(coins=s.coins, risk_pct=s.risk_pct, max_leverage=s.max_leverage,
                           fee_level=s.fee_level, fees=asdict(s.fees), long_only=s.long_only,
@@ -409,8 +477,10 @@ def load_research() -> dict | None:
 class BotRunner:
     """Runs a PaperBot in a background thread, one instance per data folder."""
 
-    def __init__(self, bot: PaperBot | None = None, lock_path: Path = LOCK_PATH, log=None):
+    def __init__(self, bot: PaperBot | None = None, lock_path: Path = LOCK_PATH, log=None,
+                 name: str = "crypto-paper-bot"):
         self.bot = bot or PaperBot()
+        self.name = name
         self.lock_path = lock_path
         self.token = secrets.token_hex(8)
         self.log = log
@@ -451,9 +521,17 @@ class BotRunner:
 
     def start(self) -> "BotRunner":
         if not self.thread:
-            self.thread = threading.Thread(target=self.run_forever, name="crypto-paper-bot", daemon=True)
+            self.thread = threading.Thread(target=self.run_forever, name=self.name, daemon=True)
             self.thread.start()
         return self
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def gold_bot(**kw) -> PaperBot:
+    return PaperBot(BotSettings.gold_from_env(), GOLD_STATE_PATH, **kw)
+
+
+def gold_runner(log=None) -> BotRunner:
+    return BotRunner(gold_bot(), GOLD_LOCK_PATH, log=log, name="gold-paper-bot")

@@ -8,6 +8,8 @@
     python -m jarvis crypto research # re-run the strategy research on fresh data
     python -m jarvis crypto scan     # deeper scan: 5 years, 7 coins, 15m to 4h candles
     python -m jarvis crypto reset    # start the paper account over
+    python -m jarvis crypto run --bot gold   # the gold paper bot (status / reset work the same)
+    python -m jarvis crypto gold-research    # rebuild the gold backtest report
 """
 
 import argparse
@@ -28,14 +30,16 @@ def main() -> None:
     v = sub.add_parser("voice", help="Voice chat in the terminal")
     v.add_argument("--wake", action="store_true", help="Only respond when you say 'Jarvis'")
     c = sub.add_parser("crypto", help="Crypto paper-trading bot")
-    c.add_argument("action", choices=["run", "status", "research", "scan", "reset"], nargs="?", default="status")
+    c.add_argument("action", choices=["run", "status", "research", "scan", "gold-research", "reset"],
+                   nargs="?", default="status")
+    c.add_argument("--bot", choices=["crypto", "gold"], default="crypto", help="run / status / reset: which bot")
     c.add_argument("--months", type=int, default=12, help="research: months of history to test on")
     args = parser.parse_args()
 
     # Imported after load_dotenv() so settings from .env are picked up.
     if args.mode == "crypto":
         from .crypto.cli import main as crypto_main
-        crypto_main(args.action, months=args.months)
+        crypto_main(args.action, months=args.months, which=args.bot)
     elif args.mode == "chat":
         from .cli import chat
         chat()

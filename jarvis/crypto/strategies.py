@@ -441,7 +441,9 @@ class SupertrendFlip(Strategy):
     name = "Supertrend flip"
     summary = ("Enters when the Supertrend indicator flips direction (optionally only with the 200 EMA "
                "trend), stop at the Supertrend line, exit on the opposite flip or at a target.")
-    defaults = dict(mult=3.0, trend=True, rr=0.0, max_hold=240)
+    # stop_mult: stop distance as a multiple of the distance to the Supertrend line (1 = on the line).
+    # rr: target as a multiple of that same line distance. flip_exit: also exit when the trend flips.
+    defaults = dict(mult=3.0, trend=True, rr=0.0, max_hold=240, stop_mult=1.0, flip_exit=True)
     grid = _grid(mult=[2.0, 3.0], trend=[True, False], rr=[0.0, 2.0])
 
     def signals(self, b: Bars) -> Signals:
@@ -456,11 +458,13 @@ class SupertrendFlip(Strategy):
             dn &= b.c < e200
         sig.side[up] = 1
         sig.side[dn] = -1
-        sig.stop = line
+        dist = np.abs(b.c - line)
+        sig.stop = line if p["stop_mult"] == 1.0 else b.c - sig.side * p["stop_mult"] * dist
         if p["rr"]:
-            sig.target = b.c + sig.side * p["rr"] * np.abs(b.c - line)
-        sig.exit_long = d == -1
-        sig.exit_short = d == 1
+            sig.target = b.c + sig.side * p["rr"] * dist
+        if p["flip_exit"]:
+            sig.exit_long = d == -1
+            sig.exit_short = d == 1
         return _finalize(sig, b)
 
 

@@ -8,6 +8,7 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 - **Knows what's happening now.** It searches the web for news, weather, sports, prices, and so on.
 - **Analyzes chart screenshots.** Upload a screenshot of a trading chart (or any chart) and Jarvis reads it for you. See [Chart analysis](#chart-analysis).
 - **Runs a crypto paper-trading bot.** Your FlowEdge XAUUSD strategy, adapted for crypto and picked by testing 2,920 strategy variants, trades pretend money on live Coinbase prices. See [Crypto bot](#crypto-paper-trading-bot).
+- **Runs a gold paper-trading bot next to it.** A 4-hour Supertrend trend follower that won 81% of its trades on gold from 2022 to 2026, trading only while the gold market is open. See [Gold bot](#gold-paper-trading-bot).
 - **Works as a phone app.** Install it on your home screen (see [Make it a phone app](#make-it-a-phone-app)).
 
 ## Setup (about 5 minutes)
@@ -35,6 +36,8 @@ Your personal AI assistant. You can talk to it out loud or type. Jarvis runs on 
 | `./start.sh crypto status` | Paper account summary |
 | `./start.sh crypto research` | Re-run the strategy research on the latest 12 months of data (~10 minutes) |
 | `./start.sh crypto scan` | Deeper scan: 5 years, 7 coins, 15-minute to 4-hour candles (~10 minutes, saves `~/.jarvis/crypto/scan.json`) |
+| `./start.sh crypto run --bot gold` | Gold paper-trading bot in the terminal (`status --bot gold` and `reset --bot gold` work too) |
+| `./start.sh crypto gold-research` | Rebuild the gold backtest from fresh data (a few minutes) |
 
 ### Voice in the terminal (optional)
 
@@ -106,6 +109,32 @@ Add these to `.env` if you want to change them:
 | `JARVIS_CRYPTO_DAILY_LOSS_LIMIT_PCT` | `2` | No new trades for the rest of the UTC day after losing this much |
 
 The paper account is saved in `~/.jarvis/crypto/paper_state.json`, so restarts pick up where they left off. **Reset account** on the Crypto page (or `./start.sh crypto reset`) starts it over. `./start.sh crypto research` downloads fresh data and repeats the whole study. If a different strategy wins, the bot switches to it the next time Jarvis starts.
+
+## Gold paper-trading bot
+
+Open the **Gold** tab on the Crypto page (or **http://localhost:8000/gold**). It runs alongside the crypto bot with its own $10,000 of pretend money, and Jarvis can tell you how both are doing.
+
+**The setup:** a Supertrend trend follower on 4-hour gold candles. It buys when the Supertrend indicator turns up while price is above its 200-candle average, and sells short in the mirror case. The stop sits twice as far as the usual Supertrend stop and the profit target is closer, so it wins most trades but each win is small.
+
+**Backtest, January 2022 to November 2026**, risking 0.5% per trade, with costs like a low-spread gold CFD:
+
+- **97 trades, 81% won, +10.9%, worst drawdown 1.3%.** Up in every year, including 2022 and 2026 when gold fell. Since January 2025: +6.2% with 84% won.
+- **The catch: wins are small and losses are big.** The average win was +0.49R and the average loss −1.01R, so it must win at least 67% of trades just to break even.
+- **A high win rate is a choice, not an edge.** The same entries with the normal stop and a target twice as far won only 52% of trades but made +32.7%. The Gold tab shows the whole trade-off.
+- **Costs matter.** Buying PAXG on Coinbase at mid-tier fees it made +5.7%; at entry-level fees it lost 5.5%.
+- **About 20 trades a year**, each held about a week, so give it a few months.
+
+How it works: gold prices come from **PAXG**, a token backed by gold that tracks XAUUSD, because it has free history and live prices (Binance history for the backtest, Coinbase for live). Candles are built only from the hours gold really trades (Sunday 6pm to Friday 5pm New York time, with a 5 to 6pm break each day). A signal on Friday's last candle is filled at Sunday's open, exactly as in the backtest. The live bot was replayed over two years of simulated prices and made the same trades as the backtest.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `JARVIS_GOLD_BOT` | `on` | `off` stops the gold bot from running inside the web app |
+| `JARVIS_GOLD_BALANCE` | `10000` | Starting paper balance in dollars |
+| `JARVIS_GOLD_RISK_PCT` | `0.5` | % of the balance lost if a trade hits its stop (1% doubled both the return and the drawdown in the backtest) |
+| `JARVIS_GOLD_FEES` | `cfd` | Costs to simulate: `cfd` (0.01% a side), or `active` / `retail` for PAXG spot fees |
+| `JARVIS_GOLD_DAILY_LOSS_LIMIT_PCT` | `2` | No new trades for the rest of the UTC day after losing this much |
+
+The gold paper account is saved in `~/.jarvis/crypto/gold_state.json`.
 
 ## Make it a phone app
 

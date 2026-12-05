@@ -261,3 +261,15 @@ def new_york_clock(t_ms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     local = t_ms // MINUTE_MS + offsets[inv]
     ny_day = local // 1440
     return local % 1440, ny_day, (ny_day + 3) % 7
+
+
+def gold_market_open(t_ms: np.ndarray) -> np.ndarray:
+    """True for timestamps inside gold's trading hours (XAUUSD at most brokers).
+
+    Gold trades Sunday 18:00 to Friday 17:00 New York time, with a daily break
+    from 17:00 to 18:00. PAXG, the gold-backed token used for prices, trades
+    around the clock, so the gold bot ignores the hours real gold is closed.
+    """
+    mins, _, wd = new_york_clock(t_ms)
+    brk = (mins >= 17 * 60) & (mins < 18 * 60)
+    return ((wd <= 3) & ~brk) | ((wd == 4) & (mins < 17 * 60)) | ((wd == 6) & (mins >= 18 * 60))

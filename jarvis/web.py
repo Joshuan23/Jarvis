@@ -10,7 +10,8 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from .brain import Jarvis
 from .charts import ChartAnalyst
-from .crypto.paper import BotRunner, PaperBot, load_research
+from .crypto import gold
+from .crypto.paper import BotRunner, PaperBot, gold_bot, gold_runner, load_research
 
 STATIC = Path(__file__).parent / "static"
 PASSWORD = os.environ.get("JARVIS_PASSWORD", "")
@@ -22,10 +23,19 @@ app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # room for several screensh
 jarvis = Jarvis()
 analyst = ChartAnalyst()
 
-# Crypto paper-trading bot: runs in the background while the web app is up.
-# Set JARVIS_CRYPTO_BOT=off in .env to keep it stopped.
-CRYPTO_ON = os.environ.get("JARVIS_CRYPTO_BOT", "on").strip().lower() not in ("0", "off", "false", "no")
-crypto_runner = BotRunner().start() if CRYPTO_ON else None
+# Paper-trading bots (crypto and gold): they run in the background while the web app is up.
+# Set JARVIS_CRYPTO_BOT=off or JARVIS_GOLD_BOT=off in .env to keep one stopped.
+BOT_SWITCH = {"crypto": "JARVIS_CRYPTO_BOT", "gold": "JARVIS_GOLD_BOT"}
+
+
+def _switched_on(bot: str) -> bool:
+    return os.environ.get(BOT_SWITCH[bot], "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+runners = {
+    "crypto": BotRunner().start() if _switched_on("crypto") else None,
+    "gold": gold_runner().start() if _switched_on("gold") else None,
+}
 
 
 def require_password(fn):
@@ -49,8 +59,9 @@ def charts_page():
 
 
 @app.get("/crypto")
+@app.get("/gold")
 def crypto_page():
-    return send_from_directory(STATIC, "crypto.html")
+    return send_from_directory(STATIC, "crypto.html")  # one page, a tab per bot
 
 
 @app.get("/manifest.webmanifest")
@@ -136,33 +147,40 @@ def analyze_chart():
     return Response(events(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
-def _crypto_bot() -> PaperBot:
-    return crypto_runner.bot if crypto_runner else PaperBot()
+BOT_KINDS = "<any(crypto, gold):kind>"
 
 
-@app.get("/api/crypto/status")
+def _bot(kind: str) -> PaperBot:
+    runner = runners[kind]
+    if runner:
+        return runner.bot
+    return gold_bot() if kind == "gold" else PaperBot()
+
+
+@app.get(f"/api/{BOT_KINDS}/status")
 @require_password
-def crypto_status():
-    bot = _crypto_bot()
-    data = bot.status(live_prices=True)
-    data["running"] = bool(crypto_runner) and not crypto_runner.blocked
-    data["mode"] = "off" if not crypto_runner else ("elsewhere" if crypto_runner.blocked else "on")
+def bot_status(kind: str):
+    runner = runners[kind]
+    data = _bot(kind).status(live_prices=True)
+    data["running"] = bool(runner) and not runner.blocked
+    data["mode"] = "off" if not runner else ("elsewhere" if runner.blocked else "on")
     return jsonify(data)
 
 
-@app.get("/api/crypto/research")
+@app.get(f"/api/{BOT_KINDS}/research")
 @require_password
-def crypto_research():
-    return jsonify(load_research() or {})
+def bot_research(kind: str):
+    return jsonify((gold.load_report() if kind == "gold" else load_research()) or {})
 
 
-@app.post("/api/crypto/control")
+@app.post(f"/api/{BOT_KINDS}/control")
 @require_password
-def crypto_control():
+def bot_control(kind: str):
     action = str((request.get_json(silent=True) or {}).get("action", ""))
-    if not crypto_runner:
-        return jsonify(error="The crypto bot is turned off (JARVIS_CRYPTO_BOT=off)."), 409
-    bot = crypto_runner.bot
+    runner = runners[kind]
+    if not runner:
+        return jsonify(error=f"The {kind} bot is turned off ({BOT_SWITCH[kind]}=off)."), 409
+    bot = runner.bot
     if action == "pause":
         bot.set_paused(True)
     elif action == "resume":

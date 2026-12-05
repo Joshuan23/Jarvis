@@ -34,6 +34,7 @@ MARKETS = {
     "DOGE": ("DOGE-USD", "DOGEUSDT"),
     "AVAX": ("AVAX-USD", "AVAXUSDT"),
     "LINK": ("LINK-USD", "LINKUSDT"),
+    "GOLD": ("PAXG-USD", "PAXGUSDT"),   # PAX Gold: a token backed 1:1 by gold, tracks XAUUSD
 }
 COINBASE_GRANULARITIES = (60, 300, 900, 3600, 21600, 86400)
 
